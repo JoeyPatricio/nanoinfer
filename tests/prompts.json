@@ -1,0 +1,22 @@
+[
+  "What is the capital of Australia?",
+  "Explain what a hash table is in two sentences.",
+  "Write a Python function that checks whether a string is a palindrome.",
+  "Translate 'Where is the train station?' into Spanish, French, and German.",
+  "List five tips for writing clear commit messages.",
+  "What is the difference between a process and a thread?",
+  "Write a haiku about a GPU running out of memory.",
+  "Summarize the plot of Romeo and Juliet in one paragraph.",
+  "Write a C function that reverses a singly linked list in place.",
+  "Why is the sky blue? Answer for a ten-year-old.",
+  "Give me a SQL query that finds the second-highest salary in an employees table.",
+  "What are the pros and cons of microservices compared to a monolith?",
+  "Convert 72 degrees Fahrenheit to Celsius and show the formula.",
+  "Write a short, polite email declining a meeting invitation.",
+  "Explain how TCP's three-way handshake works.",
+  "What does the 'static' keyword mean in C++? Cover all its uses.",
+  "Write a bash one-liner that counts the lines in every .py file under the current directory.",
+  "Describe the water cycle step by step.",
+  "You are reviewing a pull request. The change replaces a mutex-protected counter with std::atomic<int> using memory_order_relaxed for increments, and the counter is read by a monitoring thread that logs the value every second. The author claims this is safe and faster. Walk through whether this is correct, what guarantees relaxed ordering does and does not give, whether the monitoring thread can observe stale or torn values, and what you would ask the author to change, if anything.",
+  "Tell me a joke about compilers."
+]

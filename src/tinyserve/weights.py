@@ -1,0 +1,27 @@
+# src/tinyserve/weights.py
+import json
+from pathlib import Path
+from huggingface_hub import snapshot_download
+from safetensors.torch import load_file
+
+MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
+
+def model_dir():
+    return Path(snapshot_download(MODEL))  # already cached from the baseline run
+
+def load_config():
+    return json.loads((model_dir() / "config.json").read_text())
+
+def load_weights(device="cuda"):
+    return load_file(str(model_dir() / "model.safetensors"), device=device)
+
+if __name__ == "__main__":
+    cfg = load_config()
+    for k in ["hidden_size", "num_hidden_layers", "num_attention_heads", "num_key_value_heads",
+              "intermediate_size", "vocab_size", "rope_theta", "rms_norm_eps", "tie_word_embeddings"]:
+        print(f"{k:24s} {cfg.get(k)}")
+    w = load_weights("cpu")
+    for name, t in sorted(w.items()):
+        if ".layers." in name and ".layers.0." not in name:
+            continue  # only show layer 0; the other 27 are identical
+        print(f"{name:60s} {tuple(t.shape)} {t.dtype}")
