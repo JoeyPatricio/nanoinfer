@@ -68,3 +68,40 @@ def test_attention(models):
     out = ours.attention(x.cuda(), 0, pos.cuda())
     print(f"attention rel err: {rel_err(out, ref):.2e}")
     assert rel_err(out, ref) < 1e-4
+
+
+@torch.inference_mode()
+def test_layer(models):
+    hf, ours = models
+    T = 9
+    x = torch.randn(1, T, 1536)
+    pos = torch.arange(T)
+    cos, sin = hf.model.rotary_emb(x, pos[None])
+    ref = hf.model.layers[0](x, position_embeddings=(cos, sin), attention_mask=None)
+    ref = ref[0] if isinstance(ref, tuple) else ref
+    out = ours.layer(x.cuda(), 0, pos.cuda())
+    print(f"layer rel err: {rel_err(out, ref):.2e}")
+    assert rel_err(out, ref) < 1e-4
+
+
+@torch.inference_mode()
+def test_forward(models):
+    hf, ours = models
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(MODEL)
+    ids = tok("The capital of France is", return_tensors="pt")["input_ids"]
+
+    ref = hf(ids).logits  # (1, T, 151936)
+    out = ours.forward(ids.cuda())
+    print(f"logits rel err: {rel_err(out, ref):.2e}")
+    assert rel_err(out, ref) < 1e-3
+
+    # does it predict the same next token?
+    print(
+        "HF next:",
+        tok.decode(ref[0, -1].argmax()),
+        "| ours:",
+        tok.decode(out[0, -1].argmax().cpu()),
+    )
+    assert ref[0, -1].argmax() == out[0, -1].argmax().cpu()

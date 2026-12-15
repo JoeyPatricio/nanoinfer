@@ -82,9 +82,21 @@ class Qwen2:
         return F.linear(F.silu(gate) * up, self.p(i, "mlp.down_proj.weight"))
 
     def layer(self, x, i, positions):
-        # TODO: two pre-norm residual blocks
-        ...
+        # attention block
+        a = rms_norm(x, self.p(i, "input_layernorm.weight"), self.eps)
+        h = x + self.attention(a, i, positions)
 
-    def forward(self, ids):
-        # TODO: embed -> 28 layers -> final norm -> tied lm_head
-        ...
+        # MLP block
+        m = rms_norm(h, self.p(i, "post_attention_layernorm.weight"), self.eps)
+        return h + self.mlp(m, i)
+
+    def forward(self, ids, positions=None):
+        B, T = ids.shape
+        if positions is None:
+            positions = torch.arange(T, device=ids.device)
+
+        x = self.w["model.embed_tokens.weight"][ids]  # (B, T, 1536)
+        for i in range(self.n_layers):
+            x = self.layer(x, i, positions)  # (B, T, 1536)
+        x = rms_norm(x, self.w["model.norm.weight"], self.eps)
+        return F.linear(x, self.w["model.embed_tokens.weight"])  # (B, T, 151936)
