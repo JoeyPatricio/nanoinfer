@@ -1,10 +1,12 @@
 def main() -> None:
+    from huggingface_hub.utils import disable_progress_bars
     from transformers import AutoTokenizer
 
     from tinyserve.engine import generate
     from tinyserve.model import Qwen2
     from tinyserve.weights import MODEL
 
+    disable_progress_bars()
     tok = AutoTokenizer.from_pretrained(MODEL)
     model = Qwen2()
 

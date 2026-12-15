@@ -1,5 +1,6 @@
 # src/tinyserve/weights.py
 import json
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +10,9 @@ from safetensors.torch import load_file
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 
+@cache
 def model_dir() -> Path:
-    return Path(snapshot_download(MODEL))  # already cached from the baseline run
+    return Path(snapshot_download(MODEL))
 
 def load_config() -> dict[str, Any]:
     return json.loads((model_dir() / "config.json").read_text())
