@@ -1,18 +1,21 @@
 # src/tinyserve/weights.py
 import json
 from pathlib import Path
+from typing import Any
+
+import torch
 from huggingface_hub import snapshot_download
 from safetensors.torch import load_file
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 
-def model_dir():
+def model_dir() -> Path:
     return Path(snapshot_download(MODEL))  # already cached from the baseline run
 
-def load_config():
+def load_config() -> dict[str, Any]:
     return json.loads((model_dir() / "config.json").read_text())
 
-def load_weights(device="cuda"):
+def load_weights(device: str = "cuda") -> dict[str, torch.Tensor]:
     return load_file(str(model_dir() / "model.safetensors"), device=device)
 
 if __name__ == "__main__":

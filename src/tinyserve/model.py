@@ -3,7 +3,7 @@ import torch.nn.functional as F
 from tinyserve.weights import load_config, load_weights
 
 
-def rms_norm(x, weight, eps):
+def rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
     dtype = x.dtype
     x = x.float()
     var = x.pow(2).mean(dim=-1, keepdim=True)  # (B, T, 1)
@@ -11,7 +11,9 @@ def rms_norm(x, weight, eps):
     return weight * x.to(dtype)
 
 
-def rope_cache(head_dim, theta, max_pos, device):
+def rope_cache(
+    head_dim: int, theta: float, max_pos: int, device: str | torch.device
+) -> tuple[torch.Tensor, torch.Tensor]:
     # one frequency per pair: (64,)
     inv_freq = 1.0 / (
         theta
@@ -27,12 +29,14 @@ def rope_cache(head_dim, theta, max_pos, device):
     return emb.cos(), emb.sin()
 
 
-def rotate_half(x):
+def rotate_half(x: torch.Tensor) -> torch.Tensor:
     x1, x2 = x.chunk(2, dim=-1)  # first 64 dims, last 64 dims
     return torch.cat([-x2, x1], dim=-1)
 
 
-def apply_rope(x, cos, sin, positions):
+def apply_rope(
+    x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, positions: torch.Tensor
+) -> torch.Tensor:
     # x: (B, H, T, 128); positions: (T,)
     c = cos[positions].to(x.dtype)  # (T, 128), broadcasts over B and H
     s = sin[positions].to(x.dtype)
@@ -40,7 +44,7 @@ def apply_rope(x, cos, sin, positions):
 
 
 class Qwen2:
-    def __init__(self, dtype=torch.bfloat16, device="cuda"):
+    def __init__(self, dtype: torch.dtype = torch.bfloat16, device: str = "cuda") -> None:
         c = self.cfg = load_config()
         self.w = {
             k: v.to(device=device, dtype=dtype) for k, v in load_weights(device).items()
@@ -52,10 +56,12 @@ class Qwen2:
         self.eps = c["rms_norm_eps"]
         self.cos, self.sin = rope_cache(self.head_dim, c["rope_theta"], 4096, device)
 
-    def p(self, i, name):
+    def p(self, i: int, name: str) -> torch.Tensor:
         return self.w[f"model.layers.{i}.{name}"]
 
-    def attention(self, x, i, positions):
+    def attention(
+        self, x: torch.Tensor, i: int, positions: torch.Tensor
+    ) -> torch.Tensor:
         query = F.linear(
             x, self.p(i, "self_attn.q_proj.weight"), self.p(i, "self_attn.q_proj.bias")
         )
@@ -76,12 +82,14 @@ class Qwen2:
         o = o.transpose(1, 2).reshape(B, T, self.n_heads * self.head_dim)
         return F.linear(o, self.p(i, "self_attn.o_proj.weight"))
 
-    def mlp(self, x, i):
+    def mlp(self, x: torch.Tensor, i: int) -> torch.Tensor:
         gate = F.linear(x, self.p(i, "mlp.gate_proj.weight"))
         up = F.linear(x, self.p(i, "mlp.up_proj.weight"))
         return F.linear(F.silu(gate) * up, self.p(i, "mlp.down_proj.weight"))
 
-    def layer(self, x, i, positions):
+    def layer(
+        self, x: torch.Tensor, i: int, positions: torch.Tensor
+    ) -> torch.Tensor:
         # attention block
         a = rms_norm(x, self.p(i, "input_layernorm.weight"), self.eps)
         h = x + self.attention(a, i, positions)
@@ -90,7 +98,9 @@ class Qwen2:
         m = rms_norm(h, self.p(i, "post_attention_layernorm.weight"), self.eps)
         return h + self.mlp(m, i)
 
-    def forward(self, ids, positions=None):
+    def forward(
+        self, ids: torch.Tensor, positions: torch.Tensor | None = None
+    ) -> torch.Tensor:
         B, T = ids.shape
         if positions is None:
             positions = torch.arange(T, device=ids.device)
