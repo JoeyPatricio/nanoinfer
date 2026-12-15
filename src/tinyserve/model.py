@@ -4,13 +4,16 @@ from tinyserve.weights import load_config, load_weights
 
 
 def rms_norm(x, weight, eps):
-    # TODO: compute in fp32, cast back to x.dtype
-    ...
+    dtype = x.dtype
+    x = x.float()
+    var = x.pow(2).mean(dim=-1, keepdim=True)  # (B, T, 1)
+    x = x * torch.rsqrt(var + eps)
+    return weight * x.to(dtype)
 
 
 def rope_cache(head_dim, theta, max_pos, device):
     # TODO: return (cos, sin), each shaped (max_pos, head_dim)
-    ...
+    return None, None  # TODO
 
 
 def apply_rope(x, cos, sin, positions):
@@ -22,7 +25,9 @@ def apply_rope(x, cos, sin, positions):
 class Qwen2:
     def __init__(self, dtype=torch.bfloat16, device="cuda"):
         c = self.cfg = load_config()
-        self.w = {k: v.to(device=device, dtype=dtype) for k, v in load_weights(device).items()}
+        self.w = {
+            k: v.to(device=device, dtype=dtype) for k, v in load_weights(device).items()
+        }
         self.n_layers = c["num_hidden_layers"]
         self.n_heads = c["num_attention_heads"]
         self.n_kv = c["num_key_value_heads"]
@@ -39,8 +44,9 @@ class Qwen2:
         ...
 
     def mlp(self, x, i):
-        # TODO: down(silu(gate(x)) * up(x))
-        ...
+        gate = F.linear(x, self.p(i, "mlp.gate_proj.weight"))
+        up = F.linear(x, self.p(i, "mlp.up_proj.weight"))
+        return F.linear(F.silu(gate) * up, self.p(i, "mlp.down_proj.weight"))
 
     def layer(self, x, i, positions):
         # TODO: two pre-norm residual blocks
