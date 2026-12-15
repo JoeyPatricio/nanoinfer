@@ -6,11 +6,18 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
 /build/
 /dist/
 *.egg-info/
 
-# Local model weights
+# Local caches and model weights
+.cache/
 *.safetensors
+pytorch_model*.bin
 *.pt
 *.pth
