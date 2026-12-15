@@ -2,6 +2,8 @@ import pytest, torch
 from transformers import AutoModelForCausalLM
 from tinyserve.model import Qwen2, rms_norm
 from tinyserve.weights import MODEL
+from transformers.models.qwen2.modeling_qwen2 import apply_rotary_pos_emb
+from tinyserve.model import apply_rope
 
 
 @pytest.fixture(scope="module")
@@ -32,4 +34,37 @@ def test_mlp(models):
     ref = hf.model.layers[0].mlp(x)
     out = ours.mlp(x.cuda(), 0)
     print(f"mlp rel err: {rel_err(out, ref):.2e}")
+    assert rel_err(out, ref) < 1e-4
+
+
+@torch.inference_mode()
+def test_rope(models):
+    hf, ours = models
+    T = 9
+    q = torch.randn(1, 12, T, 128)
+    k = torch.randn(1, 2, T, 128)
+    pos = torch.arange(100, 100 + T)  # offset start, like decode mid-sequence
+    cos, sin = hf.model.rotary_emb(q, pos[None])
+    ref_q, ref_k = apply_rotary_pos_emb(q, k, cos, sin)
+    out_q = apply_rope(q.cuda(), ours.cos, ours.sin, pos.cuda())
+    out_k = apply_rope(k.cuda(), ours.cos, ours.sin, pos.cuda())
+    print(
+        f"rope rel err q: {rel_err(out_q, ref_q):.2e}  k: {rel_err(out_k, ref_k):.2e}"
+    )
+    assert rel_err(out_q, ref_q) < 1e-5
+    assert rel_err(out_k, ref_k) < 1e-5
+
+
+@torch.inference_mode()
+def test_attention(models):
+    hf, ours = models
+    T = 9
+    x = torch.randn(1, T, 1536)
+    pos = torch.arange(T)
+    cos, sin = hf.model.rotary_emb(x, pos[None])
+    ref, _ = hf.model.layers[0].self_attn(
+        x, position_embeddings=(cos, sin), attention_mask=None
+    )
+    out = ours.attention(x.cuda(), 0, pos.cuda())
+    print(f"attention rel err: {rel_err(out, ref):.2e}")
     assert rel_err(out, ref) < 1e-4

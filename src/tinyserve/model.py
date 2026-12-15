@@ -12,14 +12,31 @@ def rms_norm(x, weight, eps):
 
 
 def rope_cache(head_dim, theta, max_pos, device):
-    # TODO: return (cos, sin), each shaped (max_pos, head_dim)
-    return None, None  # TODO
+    # one frequency per pair: (64,)
+    inv_freq = 1.0 / (
+        theta
+        ** (torch.arange(0, head_dim, 2, device=device, dtype=torch.float32) / head_dim)
+    )
+    pos = torch.arange(max_pos, device=device, dtype=torch.float32)
+    freqs = torch.outer(
+        pos, inv_freq
+    )  # (max_pos, 64): angle for each position and pair
+    emb = torch.cat(
+        [freqs, freqs], dim=-1
+    )  # (max_pos, 128): dims j and j+64 share an angle
+    return emb.cos(), emb.sin()
+
+
+def rotate_half(x):
+    x1, x2 = x.chunk(2, dim=-1)  # first 64 dims, last 64 dims
+    return torch.cat([-x2, x1], dim=-1)
 
 
 def apply_rope(x, cos, sin, positions):
-    # x: (B, H, T, D); positions: (T,)
-    # TODO: rotate-half style
-    ...
+    # x: (B, H, T, 128); positions: (T,)
+    c = cos[positions].to(x.dtype)  # (T, 128), broadcasts over B and H
+    s = sin[positions].to(x.dtype)
+    return x * c + rotate_half(x) * s
 
 
 class Qwen2:
@@ -39,9 +56,25 @@ class Qwen2:
         return self.w[f"model.layers.{i}.{name}"]
 
     def attention(self, x, i, positions):
-        # TODO: q/k/v proj (with bias) -> reshape to (B, H, T, D) -> RoPE on q,k
-        #       -> SDPA(causal, enable_gqa=True) -> back to (B, T, hidden) -> o_proj
-        ...
+        query = F.linear(
+            x, self.p(i, "self_attn.q_proj.weight"), self.p(i, "self_attn.q_proj.bias")
+        )
+        key = F.linear(
+            x, self.p(i, "self_attn.k_proj.weight"), self.p(i, "self_attn.k_proj.bias")
+        )
+        value = F.linear(
+            x, self.p(i, "self_attn.v_proj.weight"), self.p(i, "self_attn.v_proj.bias")
+        )
+        B, T, _ = x.shape
+        q = query.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+        k = key.view(B, T, self.n_kv, self.head_dim).transpose(1, 2)
+        v = value.view(B, T, self.n_kv, self.head_dim).transpose(1, 2)
+
+        q = apply_rope(q, self.cos, self.sin, positions)
+        k = apply_rope(k, self.cos, self.sin, positions)
+        o = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+        o = o.transpose(1, 2).reshape(B, T, self.n_heads * self.head_dim)
+        return F.linear(o, self.p(i, "self_attn.o_proj.weight"))
 
     def mlp(self, x, i):
         gate = F.linear(x, self.p(i, "mlp.gate_proj.weight"))
