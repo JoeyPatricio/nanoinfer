@@ -7,7 +7,7 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from tinyserve.engine import generate
-from tinyserve.model import Qwen2
+from tinyserve.model import Qwen2, default_device
 from tinyserve.weights import MODEL
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
@@ -57,10 +57,8 @@ def main():
         help="Regenerate tests/golden.json with HF",
     )
     args = parser.parse_args()
-    if not torch.cuda.is_available():
-        parser.error(
-            "CUDA is unavailable. Check nvidia-smi and your PyTorch installation."
-        )
+    if default_device() != "cuda":
+        parser.error("This benchmark requires a CUDA GPU with native BF16 support.")
 
     tok = AutoTokenizer.from_pretrained(MODEL)
     inputs = []

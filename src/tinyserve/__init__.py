@@ -1,14 +1,31 @@
 def main() -> None:
+    import argparse
+
+    import torch
     from huggingface_hub.utils import disable_progress_bars
     from transformers import AutoTokenizer
 
     from tinyserve.engine import generate
-    from tinyserve.model import Qwen2
+    from tinyserve.model import Qwen2, default_device
     from tinyserve.weights import MODEL
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--device",
+        choices=("cpu", "cuda"),
+        help="Default to CUDA with native BF16 support, otherwise CPU",
+    )
+    device = parser.parse_args().device
+    if device is None:
+        device = default_device()
+    elif device == "cuda" and default_device() != "cuda":
+        parser.error("CUDA requires a GPU with native BF16 support. Use --device cpu.")
 
     disable_progress_bars()
     tok = AutoTokenizer.from_pretrained(MODEL)
-    model = Qwen2()
+    model = Qwen2(
+        device=device, dtype=torch.float32 if device == "cpu" else torch.bfloat16
+    )
 
     while True:
         prompt = input(">>> ")
@@ -23,7 +40,7 @@ def main() -> None:
         )
         out = generate(
             model,
-            enc["input_ids"].cuda(),
+            enc["input_ids"].to(device),
             max_new_tokens=256,
             eos_token_id=tok.eos_token_id,
         )

@@ -4,6 +4,10 @@ import torch.nn.functional as F
 from tinyserve.weights import load_config, load_generation_config, load_weights
 
 
+def default_device() -> str:
+    return "cuda" if torch.cuda.is_bf16_supported(including_emulation=False) else "cpu"
+
+
 def rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
     dtype = x.dtype
     x = x.float()

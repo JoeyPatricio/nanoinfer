@@ -37,12 +37,13 @@ def test_generate(limit, expected):
 
 @pytest.fixture(scope="module")
 def model_and_tokenizer():
-    if not torch.cuda.is_available():
-        pytest.skip("Qwen golden outputs require CUDA")
+    from tinyserve.model import Qwen2, default_device
+
+    if default_device() != "cuda":
+        pytest.skip("Qwen golden outputs require BF16 CUDA")
 
     from transformers import AutoTokenizer
 
-    from tinyserve.model import Qwen2
     from tinyserve.weights import MODEL
 
     return Qwen2(), AutoTokenizer.from_pretrained(MODEL)

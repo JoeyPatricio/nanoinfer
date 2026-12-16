@@ -1,6 +1,6 @@
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from tinyserve.model import Qwen2
+from tinyserve.model import Qwen2, default_device
 from tinyserve.weights import MODEL
 
 
@@ -19,11 +19,12 @@ def test_layer0_matches_hf():
     ref = captured["out"]
     del hf
 
-    ours = Qwen2(dtype=torch.float32)
+    device = default_device()
+    ours = Qwen2(dtype=torch.float32, device=device)
     with torch.inference_mode():
-        ids_gpu = ids.cuda()
-        x = ours.w["model.embed_tokens.weight"][ids_gpu]
-        y = ours.layer(x, 0, torch.arange(ids.shape[1], device="cuda")).cpu()
+        ids = ids.to(device)
+        x = ours.w["model.embed_tokens.weight"][ids]
+        y = ours.layer(x, 0, torch.arange(ids.shape[1], device=device)).cpu()
 
     rel = ((y - ref).norm() / ref.norm()).item()
     print(f"layer 0 relative error: {rel:.2e}")
