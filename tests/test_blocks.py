@@ -97,6 +97,12 @@ def test_forward(models):
     print(f"logits rel err: {rel_err(out, ref):.2e}")
     assert rel_err(out, ref) < 1e-3
 
+    cache = ours.make_cache(ids.shape[1])
+    ours.forward(ids[:, :-2].cuda(), cache=cache)
+    for i in (-2, -1):
+        decoded = ours.forward(ids[:, i, None].cuda(), cache=cache)
+        assert rel_err(decoded[:, 0], ref[:, i]) < 1e-3
+
     # does it predict the same next token?
     print(
         "HF next:",

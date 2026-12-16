@@ -17,7 +17,10 @@ def test_greedy_step():
 
 
 class CountingModel:
-    def forward(self, ids):
+    def make_cache(self, max_seq_len):
+        return None
+
+    def forward(self, ids, *, cache=None):
         return torch.nn.functional.one_hot(ids + 1, num_classes=10).float()
 
 

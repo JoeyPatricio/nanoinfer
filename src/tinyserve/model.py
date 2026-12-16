@@ -43,6 +43,15 @@ def apply_rope(
     return x * c + rotate_half(x) * s
 
 
+class KVCache:
+    def __init__(self, model: "Qwen2", max_seq_len: int) -> None:
+        shape = (model.n_layers, 1, model.n_kv, max_seq_len, model.head_dim)
+        weight = model.w["model.embed_tokens.weight"]
+        self.k = weight.new_empty(shape)
+        self.v = weight.new_empty(shape)
+        self.length = 0
+
+
 class Qwen2:
     def __init__(self, dtype: torch.dtype = torch.bfloat16, device: str = "cuda") -> None:
         c = self.cfg = load_config()
@@ -56,11 +65,20 @@ class Qwen2:
         self.eps = c["rms_norm_eps"]
         self.cos, self.sin = rope_cache(self.head_dim, c["rope_theta"], 4096, device)
 
+    def make_cache(self, max_seq_len: int) -> KVCache:
+        if max_seq_len > self.cos.shape[0]:
+            raise ValueError(f"Requested sequence exceeds {self.cos.shape[0]} positions")
+        return KVCache(self, max_seq_len)
+
     def p(self, i: int, name: str) -> torch.Tensor:
         return self.w[f"model.layers.{i}.{name}"]
 
     def attention(
-        self, x: torch.Tensor, i: int, positions: torch.Tensor
+        self,
+        x: torch.Tensor,
+        i: int,
+        positions: torch.Tensor,
+        cache: KVCache | None = None,
     ) -> torch.Tensor:
         query = F.linear(
             x, self.p(i, "self_attn.q_proj.weight"), self.p(i, "self_attn.q_proj.bias")
@@ -78,7 +96,16 @@ class Qwen2:
 
         q = apply_rope(q, self.cos, self.sin, positions)
         k = apply_rope(k, self.cos, self.sin, positions)
-        o = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+
+        if cache is not None:
+            start = cache.length
+            end = start + T
+            cache.k[i, :, :, start:end, :] = k
+            cache.v[i, :, :, start:end, :] = v
+            k = cache.k[i, :, :, :end, :]
+            v = cache.v[i, :, :, :end, :]
+
+        o = F.scaled_dot_product_attention(q, k, v, is_causal=T > 1, enable_gqa=True)
         o = o.transpose(1, 2).reshape(B, T, self.n_heads * self.head_dim)
         return F.linear(o, self.p(i, "self_attn.o_proj.weight"))
 
@@ -88,25 +115,41 @@ class Qwen2:
         return F.linear(F.silu(gate) * up, self.p(i, "mlp.down_proj.weight"))
 
     def layer(
-        self, x: torch.Tensor, i: int, positions: torch.Tensor
+        self,
+        x: torch.Tensor,
+        i: int,
+        positions: torch.Tensor,
+        cache: KVCache | None = None,
     ) -> torch.Tensor:
         # attention block
         a = rms_norm(x, self.p(i, "input_layernorm.weight"), self.eps)
-        h = x + self.attention(a, i, positions)
+        h = x + self.attention(a, i, positions, cache)
 
         # MLP block
         m = rms_norm(h, self.p(i, "post_attention_layernorm.weight"), self.eps)
         return h + self.mlp(m, i)
 
     def forward(
-        self, ids: torch.Tensor, positions: torch.Tensor | None = None
+        self,
+        ids: torch.Tensor,
+        positions: torch.Tensor | None = None,
+        *,
+        cache: KVCache | None = None,
     ) -> torch.Tensor:
         B, T = ids.shape
+        start = cache.length if cache is not None else 0
+        if cache is not None:
+            if start and T != 1:
+                raise ValueError("Cached decoding expects one token after prefill")
+            if start + T > cache.k.shape[3]:
+                raise ValueError("KV cache capacity exceeded")
         if positions is None:
-            positions = torch.arange(T, device=ids.device)
+            positions = torch.arange(start, start + T, device=ids.device)
 
         x = self.w["model.embed_tokens.weight"][ids]  # (B, T, 1536)
         for i in range(self.n_layers):
-            x = self.layer(x, i, positions)  # (B, T, 1536)
+            x = self.layer(x, i, positions, cache)  # (B, T, 1536)
+        if cache is not None:
+            cache.length += T
         x = rms_norm(x, self.w["model.norm.weight"], self.eps)
         return F.linear(x, self.w["model.embed_tokens.weight"])  # (B, T, 151936)

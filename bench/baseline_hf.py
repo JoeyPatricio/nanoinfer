@@ -1,34 +1,88 @@
-# bench/baseline_hf.py
-import json, time, torch
+import argparse
+import json
+import time
+from pathlib import Path
+
+import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
-tok = AutoTokenizer.from_pretrained(MODEL)
-model = AutoModelForCausalLM.from_pretrained(MODEL, dtype=torch.bfloat16).cuda().eval()
-prompts = json.load(open("tests/prompts.json"))
+from tinyserve.engine import generate
+from tinyserve.model import Qwen2
+from tinyserve.weights import MODEL
 
-def encode(p):
-    enc = tok.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True,
-                                  return_tensors="pt", return_dict=True)
-    return enc["input_ids"].cuda()
+TESTS = Path(__file__).resolve().parents[1] / "tests"
+N = 256
+
 
 @torch.inference_mode()
-def bench(p, n=256):
-    ids = encode(p)
-    torch.cuda.synchronize(); t0 = time.perf_counter()
-    model.generate(ids, max_new_tokens=n, min_new_tokens=n, do_sample=False)
-    torch.cuda.synchronize()
-    return n / (time.perf_counter() - t0)
+def bench(name, run, inputs):
+    run(inputs[0])  # warmup
+    rates = []
+    for ids in inputs:
+        torch.cuda.synchronize()
+        start = time.perf_counter()
+        out = run(ids)
+        torch.cuda.synchronize()
+        elapsed = time.perf_counter() - start
+        if out.shape[1] != N:
+            raise RuntimeError(f"{name} generated {out.shape[1]} tokens, expected {N}")
+        rates.append(N / elapsed)
+    rate = sum(rates) / len(rates)
+    print(f"{name}, batch 1: {rate:.1f} tok/s", flush=True)
+    return rate
 
-bench(prompts[0])  # warmup
-rates = [bench(p) for p in prompts]
-print(f"HF generate, batch 1: {sum(rates)/len(rates):.1f} tok/s")
 
-# Golden outputs for the correctness test
-golden = {}
-with torch.inference_mode():
-    for i, p in enumerate(prompts):
-        ids = encode(p)
-        out = model.generate(ids, max_new_tokens=64, do_sample=False)
-        golden[i] = out[0, ids.shape[1]:].tolist()
-json.dump(golden, open("tests/golden.json", "w"))
+def bench_hf(inputs, write_golden):
+    hf = AutoModelForCausalLM.from_pretrained(MODEL, dtype=torch.bfloat16).cuda().eval()
+    if write_golden:
+        golden = {}
+        for i, ids in enumerate(inputs):
+            out = hf.generate(ids, max_new_tokens=64, do_sample=False)
+            golden[i] = out[0, ids.shape[1] :].tolist()
+        (TESTS / "golden.json").write_text(json.dumps(golden))
+        return
+
+    def run_hf(ids):
+        out = hf.generate(ids, max_new_tokens=N, min_new_tokens=N, do_sample=False)
+        return out[:, ids.shape[1] :]
+
+    return bench("HF generate", run_hf, inputs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Compare HF and tinyserve on CUDA.")
+    parser.add_argument(
+        "--write-golden",
+        action="store_true",
+        help="Regenerate tests/golden.json with HF",
+    )
+    args = parser.parse_args()
+    if not torch.cuda.is_available():
+        parser.error(
+            "CUDA is unavailable. Check nvidia-smi and your PyTorch installation."
+        )
+
+    tok = AutoTokenizer.from_pretrained(MODEL)
+    inputs = []
+    for prompt in json.loads((TESTS / "prompts.json").read_text()):
+        enc = tok.apply_chat_template(
+            [{"role": "user", "content": prompt}],
+            add_generation_prompt=True,
+            return_tensors="pt",
+            return_dict=True,
+        )
+        inputs.append(enc["input_ids"].cuda())
+
+    hf_rate = bench_hf(inputs, args.write_golden)
+    if args.write_golden:
+        return
+    torch.cuda.empty_cache()
+
+    model = Qwen2()
+    # An unreachable EOS keeps tinyserve running for the full token budget.
+    rate = bench("tinyserve", lambda ids: generate(model, ids, N, -1), inputs)
+    print(f"tinyserve / HF: {rate / hf_rate:.2f}x")
+
+
+if __name__ == "__main__":
+    main()
