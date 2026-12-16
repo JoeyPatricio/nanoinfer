@@ -112,7 +112,14 @@ def main():
     )
     parser.add_argument("--new-tokens", type=int, default=256)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument(
+        "--trace",
+        type=Path,
+        help="Export a separate tinyserve profiler trace for one prompt length",
+    )
     args = parser.parse_args()
+    if args.trace and (args.llama_port is not None or len(args.prompt_lengths) != 1):
+        parser.error("--trace requires tinyserve and one --prompt-lengths value")
     if min(args.prompt_lengths) < 1 or args.new_tokens < 2 or args.repeats < 1:
         parser.error(
             "Use positive prompt lengths, at least 2 new tokens and at least 1 repeat"
@@ -166,6 +173,13 @@ def main():
             f" {1 / median(tpot):14.2f} {median(tpot) * 1000:9.2f} {peak:>10}",
             flush=True,
         )
+        if args.trace:
+            activities = [torch.profiler.ProfilerActivity.CPU]
+            if inputs.is_cuda:
+                activities.append(torch.profiler.ProfilerActivity.CUDA)
+            with torch.profiler.profile(activities=activities) as trace:
+                generate(model, inputs, args.new_tokens, eos_token_id=-1)
+            trace.export_chrome_trace(str(args.trace))
 
 
 if __name__ == "__main__":

@@ -68,6 +68,19 @@ For a short FP32 CPU check without VRAM metrics, run
 uv run python bench/benchmark.py --device cpu --prompt-lengths 32 128 --new-tokens 4 --repeats 2
 ```
 
+### Profiling
+
+Use one prompt length and a short generation to keep the trace small.
+
+```sh
+uv run python bench/benchmark.py --prompt-lengths 512 --new-tokens 5 --trace /tmp/tinyserve.json
+```
+
+The benchmark prints unprofiled timings first, then records a separate
+request with PyTorch Profiler. Open the trace in Perfetto to inspect the
+prompt forward pass and four cached decode steps. Profiling adds overhead,
+so use the printed timings for performance comparisons.
+
 ### llama.cpp baseline
 
 On the same RTX 3060, llama.cpp build 12714 (`0ce7f213b`) decoded about
