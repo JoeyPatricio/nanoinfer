@@ -1,8 +1,10 @@
 import argparse
 import json
+from functools import partial
 from pathlib import Path
 from statistics import median
 from time import perf_counter
+from urllib.request import urlopen
 
 import torch
 from transformers import AutoTokenizer
@@ -59,9 +61,52 @@ def measure(model, ids, new_tokens):
     return ttft, timed.prefill, tpot, peak
 
 
+def measure_llama(port, tokens, new_tokens):
+    request = json.dumps(
+        {
+            "prompt": tokens,
+            "n_predict": new_tokens,
+            "cache_prompt": False,
+            "ignore_eos": True,
+            "temperature": 0,
+            "repeat_penalty": 1.1,
+            "repeat_last_n": len(tokens) + new_tokens,
+            "samplers": ["penalties", "temperature"],
+        }
+    ).encode()
+    with urlopen(
+        f"http://127.0.0.1:{port}/completion", data=request, timeout=180
+    ) as response:
+        result = json.load(response)
+    timing = result["timings"]
+    if (
+        timing["cache_n"]
+        or timing["prompt_n"] != len(tokens)
+        or timing["predicted_n"] != new_tokens
+        or result["truncated"]
+    ):
+        raise RuntimeError(f"Unexpected llama.cpp token counts: {timing}")
+
+    # llama-server ends prompt timing after sampling the first token.
+    return (
+        timing["prompt_ms"] / 1000,
+        None,
+        timing["predicted_ms"] / 1000 / (new_tokens - 1),
+        None,
+    )
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Benchmark tinyserve at batch size 1.")
-    parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
+    parser = argparse.ArgumentParser(
+        description="Benchmark tinyserve or llama.cpp at batch size 1."
+    )
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
+    group.add_argument(
+        "--llama-port",
+        type=int,
+        help="Benchmark a local llama-server instead of tinyserve",
+    )
     parser.add_argument(
         "--prompt-lengths", type=int, nargs="+", default=[32, 128, 512, 1024, 2048]
     )
@@ -72,25 +117,32 @@ def main():
         parser.error(
             "Use positive prompt lengths, at least 2 new tokens and at least 1 repeat"
         )
-    cuda = args.device == "cuda"
-    if cuda and default_device() != "cuda":
-        parser.error("CUDA requires native BF16 support. Use --device cpu for FP32.")
-
-    dtype = torch.bfloat16 if cuda else torch.float32
-    model = Qwen2(device=args.device, dtype=dtype)
-    if max(args.prompt_lengths) + args.new_tokens - 1 > model.cos.shape[0]:
-        parser.error(
-            f"Prompt plus generated tokens minus one exceeds {model.cos.shape[0]} positions"
-        )
+    if args.llama_port is not None:
+        label = f"llama-server on port {args.llama_port}"
+        run = partial(measure_llama, args.llama_port)
+    else:
+        cuda = args.device == "cuda"
+        if cuda and default_device() != "cuda":
+            parser.error(
+                "CUDA requires native BF16 support. Use --device cpu for FP32."
+            )
+        dtype = torch.bfloat16 if cuda else torch.float32
+        model = Qwen2(device=args.device, dtype=dtype)
+        if max(args.prompt_lengths) + args.new_tokens - 1 > model.cos.shape[0]:
+            parser.error(
+                f"Prompt plus generated tokens minus one exceeds {model.cos.shape[0]} positions"
+            )
+        device = torch.cuda.get_device_name() if cuda else "CPU"
+        label = f"{MODEL} | {device} | {dtype}"
+        run = partial(measure, model)
 
     prompts = json.loads(
         (Path(__file__).resolve().parents[1] / "tests/prompts.json").read_text()
     )
     tok = AutoTokenizer.from_pretrained(MODEL)
     seed = tok.encode("\n".join(prompts), add_special_tokens=False)
-    device = torch.cuda.get_device_name() if cuda else "CPU"
     print(
-        f"{MODEL} | {device} | {dtype} | batch 1 | {args.new_tokens} new tokens | {args.repeats} runs",
+        f"{label} | batch 1 | {args.new_tokens} new tokens | {args.repeats} runs",
         flush=True,
     )
     print(
@@ -99,13 +151,18 @@ def main():
     )
     for length in args.prompt_lengths:
         tokens = (seed * ((length + len(seed) - 1) // len(seed)))[:length]
-        ids = torch.tensor([tokens], device=args.device)
-        measure(model, ids, args.new_tokens)  # Warm up each shape.
-        runs = [measure(model, ids, args.new_tokens) for _ in range(args.repeats)]
+        inputs = (
+            tokens
+            if args.llama_port is not None
+            else torch.tensor([tokens], device=args.device)
+        )
+        run(inputs, args.new_tokens)  # Warm up each shape.
+        runs = [run(inputs, args.new_tokens) for _ in range(args.repeats)]
         ttft, prefill, tpot, peaks = zip(*runs)
-        peak = f"{max(peaks):.1f}" if cuda else "n/a"
+        rate = f"{length / median(prefill):.1f}" if prefill[0] is not None else "n/a"
+        peak = f"{max(peaks):.1f}" if peaks[0] is not None else "n/a"
         print(
-            f"{length:6d} {median(ttft) * 1000:9.2f} {length / median(prefill):15.1f}"
+            f"{length:6d} {median(ttft) * 1000:9.2f} {rate:>15}"
             f" {1 / median(tpot):14.2f} {median(tpot) * 1000:9.2f} {peak:>10}",
             flush=True,
         )

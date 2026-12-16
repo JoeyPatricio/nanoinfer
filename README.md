@@ -67,3 +67,38 @@ For a short FP32 CPU check without VRAM metrics, run
 ```sh
 uv run python bench/benchmark.py --device cpu --prompt-lengths 32 128 --new-tokens 4 --repeats 2
 ```
+
+### llama.cpp baseline
+
+On the same RTX 3060, llama.cpp build 12714 (`0ce7f213b`) decoded about
+twice as fast as tinyserve. Both runs used the same prompt token IDs,
+BF16 weights and KV cache, greedy decoding, and a 1.1 repetition penalty.
+
+| Prompt tokens | tinyserve TTFT (ms) | llama.cpp TTFT (ms) | tinyserve tok/s | llama.cpp tok/s |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 25.81 | 19.18 | 40.50 | 82.39 |
+| 128 | 26.35 | 25.54 | 40.35 | 82.07 |
+| 512 | 79.95 | 78.49 | 40.11 | 81.62 |
+| 1,024 | 155.22 | 147.96 | 40.19 | 80.86 |
+| 2,048 | 310.07 | 300.43 | 40.28 | 78.87 |
+
+Use llama.cpp's `convert_hf_to_gguf.py` with `--outtype bf16` on the
+Qwen2.5-1.5B-Instruct checkpoint. Start a CUDA build of `llama-server`
+with the converted file.
+
+```sh
+llama-server -m model.gguf --host 127.0.0.1 --port 18764 -ngl 99 -np 1 \
+  -c 4096 -b 2048 -ub 2048 -ctk bf16 -ctv bf16 -fa auto --no-cache-prompt -cram 0
+```
+
+In a second terminal, run the same prompt sweep from the tinyserve root.
+
+```sh
+uv run python bench/benchmark.py --llama-port 18764
+```
+
+The client uses server timings, excluding HTTP overhead. The server's
+prompt timer includes first-token sampling, so the client reports it as
+TTFT and marks forward-only prefill and PyTorch memory metrics as `n/a`.
+Both engines generate 256 tokens. llama.cpp suppresses EOS while tinyserve
+continues past it, so generated sequences can differ.
