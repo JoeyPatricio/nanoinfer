@@ -1,6 +1,7 @@
 import torch
 import torch.nn.functional as F
-from tinyserve.weights import load_config, load_weights
+
+from tinyserve.weights import load_config, load_generation_config, load_weights
 
 
 def rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
@@ -55,8 +56,9 @@ class KVCache:
 class Qwen2:
     def __init__(self, dtype: torch.dtype = torch.bfloat16, device: str = "cuda") -> None:
         c = self.cfg = load_config()
+        self.repetition_penalty = load_generation_config()["repetition_penalty"]
         self.w = {
-            k: v.to(device=device, dtype=dtype) for k, v in load_weights(device).items()
+            k: v.to(device=device, dtype=dtype) for k, v in load_weights("cpu").items()
         }
         self.n_layers = c["num_hidden_layers"]
         self.n_heads = c["num_attention_heads"]
@@ -136,7 +138,7 @@ class Qwen2:
         *,
         cache: KVCache | None = None,
     ) -> torch.Tensor:
-        B, T = ids.shape
+        T = ids.shape[1]
         start = cache.length if cache is not None else 0
         if cache is not None:
             if start and T != 1:

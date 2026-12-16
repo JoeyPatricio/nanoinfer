@@ -12,11 +12,15 @@ GOLDEN = json.loads((HERE / "golden.json").read_text())
 
 
 def test_greedy_step():
-    logits = torch.tensor([[[9.0, 0.0, 1.0], [0.0, 3.0, 2.0]]])
-    assert greedy_step(logits).tolist() == [[1]]
+    logits = torch.tensor([[[9.0, 0.0, 1.0], [0.0, 3.0, 2.6]]])
+    history = torch.tensor([[1, 1]])
+    assert greedy_step(logits, history, 1.1).tolist() == [[1]]
+    assert greedy_step(logits, history, 2.0).tolist() == [[2]]
 
 
 class CountingModel:
+    repetition_penalty = 1.0
+
     def make_cache(self, max_seq_len):
         return None
 
@@ -37,6 +41,7 @@ def model_and_tokenizer():
         pytest.skip("Qwen golden outputs require CUDA")
 
     from transformers import AutoTokenizer
+
     from tinyserve.model import Qwen2
     from tinyserve.weights import MODEL
 

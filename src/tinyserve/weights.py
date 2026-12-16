@@ -17,6 +17,9 @@ def model_dir() -> Path:
 def load_config() -> dict[str, Any]:
     return json.loads((model_dir() / "config.json").read_text())
 
+def load_generation_config() -> dict[str, Any]:
+    return json.loads((model_dir() / "generation_config.json").read_text())
+
 def load_weights(device: str = "cuda") -> dict[str, torch.Tensor]:
     return load_file(str(model_dir() / "model.safetensors"), device=device)
 
