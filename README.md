@@ -32,3 +32,38 @@ Run from the repository root on a CUDA machine.
 ```sh
 uv run python bench/baseline_hf.py
 ```
+
+### Prefill and decode
+
+Run the batch-1 tinyserve benchmark on a CUDA GPU with native BF16 support.
+
+```sh
+uv run python bench/benchmark.py
+```
+
+The benchmark repeats the tokenized test prompts to build inputs of 32, 128,
+512, 1024, and 2048 tokens. Each request generates 256 tokens regardless of
+EOS. Each length gets one warmup and three measured runs. Model loading and
+tokenization are excluded.
+
+Results on the RTX 3060 with Qwen2.5-1.5B-Instruct in BF16
+
+| Prompt tokens | TTFT (ms) | Prefill (tok/s) | Decode (tok/s) | TPOT (ms) | Peak VRAM (MiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 25.81 | 1,252.3 | 40.50 | 24.69 | 2,974.8 |
+| 128 | 26.35 | 4,904.7 | 40.35 | 24.78 | 3,006.3 |
+| 512 | 79.95 | 6,425.1 | 40.11 | 24.93 | 3,128.5 |
+| 1,024 | 155.22 | 6,609.6 | 40.19 | 24.88 | 3,292.1 |
+| 2,048 | 310.07 | 6,611.5 | 40.28 | 24.82 | 3,620.9 |
+
+Timings use the median of three runs. Time to first token (TTFT) includes
+cache allocation, the prompt forward pass (prefill), and token selection.
+Decode throughput and time per output token (TPOT) cover the remaining 255
+tokens. Peak VRAM is the highest allocation PyTorch recorded across runs,
+including model weights.
+
+For a short FP32 CPU check without VRAM metrics, run
+
+```sh
+uv run python bench/benchmark.py --device cpu --prompt-lengths 32 128 --new-tokens 4 --repeats 2
+```
