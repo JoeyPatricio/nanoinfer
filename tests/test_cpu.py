@@ -1,0 +1,116 @@
+import pytest
+import torch
+
+from tinyserve import model
+from tinyserve.engine import generate, greedy_step
+
+
+def test_greedy_step():
+    logits = torch.tensor([[[9.0, 0.0, 1.0], [0.0, 3.0, 2.6]]])
+    history = torch.tensor([[1, 1]])
+    assert greedy_step(logits, history, 1.1).tolist() == [[1]]
+    assert greedy_step(logits, history, 2.0).tolist() == [[2]]
+
+
+class CountingModel:
+    repetition_penalty = 1.0
+
+    def make_cache(self, max_seq_len):
+        return None
+
+    def forward(self, ids, *, cache=None):
+        return torch.nn.functional.one_hot(ids + 1, num_classes=10).float()
+
+
+@pytest.mark.parametrize("limit, expected", [(0, []), (2, [3, 4]), (6, [3, 4, 5])])
+def test_generate(limit, expected):
+    ids = torch.tensor([[1, 2]])
+    out = generate(CountingModel(), ids, max_new_tokens=limit, eos_token_id=5)
+    assert out.tolist() == [expected]
+
+
+@pytest.fixture
+def tiny_model(monkeypatch):
+    cfg = {
+        "num_hidden_layers": 2,
+        "num_attention_heads": 4,
+        "num_key_value_heads": 2,
+        "hidden_size": 16,
+        "rms_norm_eps": 1e-6,
+        "rope_theta": 10000,
+    }
+    rng = torch.Generator().manual_seed(42)
+
+    def rand(*shape):
+        return torch.randn(*shape, generator=rng) * 0.2
+
+    weights = {
+        "model.embed_tokens.weight": rand(32, 16),
+        "model.norm.weight": torch.ones(16),
+    }
+    for i in range(cfg["num_hidden_layers"]):
+        layer = f"model.layers.{i}."
+        weights[layer + "input_layernorm.weight"] = torch.ones(16)
+        weights[layer + "post_attention_layernorm.weight"] = torch.ones(16)
+        for name, size in (("q", 16), ("k", 8), ("v", 8)):
+            weights[layer + f"self_attn.{name}_proj.weight"] = rand(size, 16)
+            weights[layer + f"self_attn.{name}_proj.bias"] = rand(size)
+        weights[layer + "self_attn.o_proj.weight"] = rand(16, 16)
+        weights[layer + "mlp.gate_proj.weight"] = rand(32, 16)
+        weights[layer + "mlp.up_proj.weight"] = rand(32, 16)
+        weights[layer + "mlp.down_proj.weight"] = rand(16, 32)
+
+    monkeypatch.setattr(model, "load_config", lambda: cfg)
+    monkeypatch.setattr(
+        model, "load_generation_config", lambda: {"repetition_penalty": 1.1}
+    )
+    monkeypatch.setattr(model, "load_weights", lambda device: weights)
+    return model.Qwen2(dtype=torch.float32, device="cpu")
+
+
+def test_cached_decode(tiny_model):
+    ids = torch.tensor([[3, 1, 4, 1, 5]])
+    cache = tiny_model.make_cache(ids.shape[1])
+    expected = tiny_model.forward(ids)
+    prefill = tiny_model.forward(ids[:, :3], cache=cache)
+    torch.testing.assert_close(prefill, expected[:, :3])
+    assert cache.length == 3
+
+    for i in (3, 4):
+        keys = cache.k[:, :, :, :i].clone()
+        values = cache.v[:, :, :, :i].clone()
+        logits = tiny_model.forward(ids[:, i : i + 1], cache=cache)
+        torch.testing.assert_close(logits[:, 0], expected[:, i])
+        assert cache.length == i + 1
+        assert torch.equal(cache.k[:, :, :, :i], keys)
+        assert torch.equal(cache.v[:, :, :, :i], values)
+
+    with pytest.raises(ValueError, match="capacity exceeded"):
+        tiny_model.forward(ids[:, :1], cache=cache)
+    assert cache.length == ids.shape[1]
+
+
+def test_independent_caches(tiny_model):
+    first = tiny_model.make_cache(3)
+    second = tiny_model.make_cache(3)
+    ids = torch.tensor([[1, 2, 3]])
+    tiny_model.forward(ids[:, :2], cache=first)
+    tiny_model.forward(torch.tensor([[4]]), cache=second)
+    logits = tiny_model.forward(ids[:, 2:], cache=first)
+    torch.testing.assert_close(logits[:, 0], tiny_model.forward(ids)[:, -1])
+    assert second.length == 1
+
+
+def test_generation_limits(tiny_model):
+    ids = torch.tensor([[1, 2, 3]])
+    with pytest.raises(ValueError, match="exceeds"):
+        generate(tiny_model, ids, tiny_model.cos.shape[0], eos_token_id=-1)
+
+    prefix = ids
+    for _ in range(3):
+        token = greedy_step(
+            tiny_model.forward(prefix), prefix, tiny_model.repetition_penalty
+        )
+        prefix = torch.cat([prefix, token], dim=1)
+    out = generate(tiny_model, ids, 3, eos_token_id=-1)
+    assert torch.equal(out, prefix[:, ids.shape[1] :])

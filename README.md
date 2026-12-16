@@ -14,6 +14,19 @@ uv run tinyserve
 The CLI uses BF16 on supported CUDA GPUs and FP32 on CPU otherwise.
 Use `uv run tinyserve --device cpu` to force CPU inference.
 
+## Tests
+
+Run the CPU tests with a small, randomly initialized Qwen2 model. They
+require no GPU or checkpoint download.
+
+```sh
+uv run pytest -q tests/test_cpu.py
+```
+
+Run `uv run pytest` on a BF16 CUDA machine for the full suite, including
+Hugging Face comparisons and golden outputs. The full suite loads the
+1.5B checkpoint and can use more than 12 GB of RAM on CPU.
+
 ## Benchmark
 
 Qwen2.5-1.5B-Instruct on an NVIDIA RTX 3060 (12 GB), BF16, batch size 1.
