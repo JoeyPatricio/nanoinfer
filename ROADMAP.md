@@ -1,6 +1,5 @@
 ## Core inference
 
-- Configurable context lengths *
 - FP16 inference *
 - GPU-side sampling with temperature and top-p *
 - CLI streaming and cancellation *
@@ -30,6 +29,7 @@
 
 - CUDA graphs for decoding *
 - Triton kernel benchmarks and correctness tests
+- FlashAttention in Triton *
 - PagedAttention in Triton *
 - Fused RMSNorm in Triton *
 - Fused RoPE in Triton *

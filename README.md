@@ -21,6 +21,11 @@ uv run tinyserve --model ~/models/qwen
 The CLI uses BF16 on supported CUDA GPUs and FP32 on CPU otherwise.
 Use `uv run tinyserve --device cpu` to force CPU inference.
 
+Use `uv run tinyserve --ctx-size 8192` to change the default of 4096 positions.
+The checkpoint's `max_position_embeddings` sets the upper limit. The CLI
+rejects prompts that exceed the limit and shortens the 256-token response
+budget when needed.
+
 ## Tests
 
 Run the CPU tests with a small, randomly initialized Qwen2 model. They
@@ -65,6 +70,10 @@ The benchmark repeats the tokenized test prompts to build inputs of 32, 128,
 512, 1024, and 2048 tokens. Each request generates 256 tokens regardless of
 EOS. Each length gets one warmup and three measured runs. Model loading and
 tokenization are excluded.
+
+Pass `--ctx-size` to the benchmark for longer prompts. The prompt length plus
+the requested output length minus one must fit because the final output token
+never goes back into the model.
 
 Results on the RTX 3060 with Qwen2.5-1.5B-Instruct in BF16
 

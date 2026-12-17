@@ -5,6 +5,8 @@ import torch.nn.functional as F
 
 from tinyserve.weights import load_config, load_generation_config, load_weights
 
+DEFAULT_CTX_SIZE = 4096
+
 
 def default_device() -> str:
     return "cuda" if torch.cuda.is_bf16_supported(including_emulation=False) else "cpu"
@@ -65,8 +67,13 @@ class Qwen2:
         dtype: torch.dtype = torch.bfloat16,
         device: str = "cuda",
         model_path: Path | None = None,
+        ctx_size: int = DEFAULT_CTX_SIZE,
     ) -> None:
         c = self.cfg = load_config(model_path)
+        if not 1 <= ctx_size <= c["max_position_embeddings"]:
+            raise ValueError(
+                f"Context size must be between 1 and {c['max_position_embeddings']}"
+            )
         self.repetition_penalty = load_generation_config(model_path)["repetition_penalty"]
         self.w = {
             k: v.to(device=device, dtype=dtype)
@@ -77,7 +84,7 @@ class Qwen2:
         self.n_kv = c["num_key_value_heads"]
         self.head_dim = c["hidden_size"] // self.n_heads
         self.eps = c["rms_norm_eps"]
-        self.cos, self.sin = rope_cache(self.head_dim, c["rope_theta"], 4096, device)
+        self.cos, self.sin = rope_cache(self.head_dim, c["rope_theta"], ctx_size, device)
 
     def make_cache(self, max_seq_len: int) -> KVCache:
         if max_seq_len > self.cos.shape[0]:

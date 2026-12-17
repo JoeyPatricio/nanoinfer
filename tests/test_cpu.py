@@ -37,6 +37,7 @@ def test_generate(limit, expected):
 @pytest.fixture
 def tiny_model(tmp_path):
     cfg = {
+        "max_position_embeddings": 16,
         "num_hidden_layers": 2,
         "num_attention_heads": 4,
         "num_key_value_heads": 2,
@@ -68,7 +69,7 @@ def tiny_model(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps(cfg))
     (tmp_path / "generation_config.json").write_text('{"repetition_penalty": 1.1}')
     save_file(weights, tmp_path / "model.safetensors")
-    return model.Qwen2(dtype=torch.float32, device="cpu", model_path=tmp_path)
+    return model.Qwen2(dtype=torch.float32, device="cpu", model_path=tmp_path, ctx_size=5)
 
 
 @pytest.mark.parametrize("last_token_only", [False, True])
@@ -106,10 +107,18 @@ def test_independent_caches(tiny_model):
     assert second.length == 1
 
 
+@pytest.mark.parametrize("ctx_size", [0, 17])
+def test_invalid_context_size(tmp_path, ctx_size):
+    (tmp_path / "config.json").write_text('{"max_position_embeddings": 16}')
+    with pytest.raises(ValueError, match="between 1 and 16"):
+        model.Qwen2(model_path=tmp_path, ctx_size=ctx_size)
+
+
 def test_generation_limits(tiny_model):
+    assert tiny_model.cos.shape[0] == tiny_model.sin.shape[0] == 5
     ids = torch.tensor([[1, 2, 3]])
     with pytest.raises(ValueError, match="exceeds"):
-        generate(tiny_model, ids, tiny_model.cos.shape[0], eos_token_id=-1)
+        generate(tiny_model, ids, 4, eos_token_id=-1)
 
     prefix = ids
     for _ in range(3):

@@ -10,7 +10,7 @@ import torch
 from transformers import AutoTokenizer
 
 from tinyserve.engine import generate
-from tinyserve.model import Qwen2, default_device
+from tinyserve.model import DEFAULT_CTX_SIZE, Qwen2, default_device
 from tinyserve.weights import MODEL
 
 
@@ -112,6 +112,7 @@ def main():
     parser.add_argument(
         "--prompt-lengths", type=int, nargs="+", default=[32, 128, 512, 1024, 2048]
     )
+    parser.add_argument("--ctx-size", type=int, help="Maximum tinyserve sequence positions")
     parser.add_argument("--new-tokens", type=int, default=256)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(
@@ -127,6 +128,8 @@ def main():
             "Use positive prompt lengths, at least 2 new tokens and at least 1 repeat"
         )
     if args.llama_port is not None:
+        if args.ctx_size is not None:
+            parser.error("--ctx-size applies only to tinyserve")
         label = f"llama-server on port {args.llama_port}"
         run = partial(measure_llama, args.llama_port)
     else:
@@ -136,11 +139,15 @@ def main():
                 "CUDA requires native BF16 support. Use --device cpu for FP32."
             )
         dtype = torch.bfloat16 if cuda else torch.float32
-        model = Qwen2(device=args.device, dtype=dtype)
-        if max(args.prompt_lengths) + args.new_tokens - 1 > model.cos.shape[0]:
+        ctx_size = DEFAULT_CTX_SIZE if args.ctx_size is None else args.ctx_size
+        if max(args.prompt_lengths) + args.new_tokens - 1 > ctx_size:
             parser.error(
-                f"Prompt plus generated tokens minus one exceeds {model.cos.shape[0]} positions"
+                f"Prompt plus generated tokens minus one exceeds {ctx_size} positions"
             )
+        try:
+            model = Qwen2(device=args.device, dtype=dtype, ctx_size=ctx_size)
+        except ValueError as exc:
+            parser.error(str(exc))
         device = torch.cuda.get_device_name() if cuda else "CPU"
         label = f"{MODEL} | {device} | {dtype}"
         run = partial(measure, model)
