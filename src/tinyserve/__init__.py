@@ -2,15 +2,21 @@ def main() -> None:
     import argparse
     from pathlib import Path
 
-    import torch
     from huggingface_hub.utils import disable_progress_bars
     from transformers import AutoTokenizer
 
     from tinyserve.engine import generate
-    from tinyserve.model import DEFAULT_CTX_SIZE, Qwen2, default_device
+    from tinyserve.model import (
+        DEFAULT_CTX_SIZE,
+        DTYPES,
+        Qwen2,
+        default_device,
+        resolve_dtype,
+    )
     from tinyserve.weights import model_dir
 
     parser = argparse.ArgumentParser()
+    parser.add_argument("--dtype", choices=DTYPES)
     parser.add_argument(
         "--ctx-size",
         type=int,
@@ -21,14 +27,14 @@ def main() -> None:
     parser.add_argument(
         "--device",
         choices=("cpu", "cuda"),
-        help="Default to CUDA with native BF16 support, otherwise CPU",
+        help="Default to CUDA when supported, otherwise CPU",
     )
     args = parser.parse_args()
-    device = args.device
-    if device is None:
-        device = default_device()
-    elif device == "cuda" and default_device() != "cuda":
-        parser.error("CUDA requires a GPU with native BF16 support. Use --device cpu.")
+    device = args.device or default_device()
+    try:
+        dtype = resolve_dtype(device, args.dtype)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     disable_progress_bars()
     try:
@@ -39,7 +45,7 @@ def main() -> None:
     try:
         model = Qwen2(
             device=device,
-            dtype=torch.float32 if device == "cpu" else torch.bfloat16,
+            dtype=dtype,
             model_path=path,
             ctx_size=args.ctx_size,
         )

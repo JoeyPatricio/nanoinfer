@@ -10,7 +10,7 @@ import torch
 from transformers import AutoTokenizer
 
 from tinyserve.engine import generate
-from tinyserve.model import DEFAULT_CTX_SIZE, Qwen2, default_device
+from tinyserve.model import DEFAULT_CTX_SIZE, DTYPES, Qwen2, resolve_dtype
 from tinyserve.weights import MODEL
 
 
@@ -112,6 +112,7 @@ def main():
     parser.add_argument(
         "--prompt-lengths", type=int, nargs="+", default=[32, 128, 512, 1024, 2048]
     )
+    parser.add_argument("--dtype", choices=DTYPES)
     parser.add_argument("--ctx-size", type=int, help="Maximum tinyserve sequence positions")
     parser.add_argument("--new-tokens", type=int, default=256)
     parser.add_argument("--repeats", type=int, default=3)
@@ -128,23 +129,19 @@ def main():
             "Use positive prompt lengths, at least 2 new tokens and at least 1 repeat"
         )
     if args.llama_port is not None:
-        if args.ctx_size is not None:
-            parser.error("--ctx-size applies only to tinyserve")
+        if args.ctx_size is not None or args.dtype is not None:
+            parser.error("--ctx-size and --dtype apply only to tinyserve")
         label = f"llama-server on port {args.llama_port}"
         run = partial(measure_llama, args.llama_port)
     else:
         cuda = args.device == "cuda"
-        if cuda and default_device() != "cuda":
-            parser.error(
-                "CUDA requires native BF16 support. Use --device cpu for FP32."
-            )
-        dtype = torch.bfloat16 if cuda else torch.float32
         ctx_size = DEFAULT_CTX_SIZE if args.ctx_size is None else args.ctx_size
         if max(args.prompt_lengths) + args.new_tokens - 1 > ctx_size:
             parser.error(
                 f"Prompt plus generated tokens minus one exceeds {ctx_size} positions"
             )
         try:
+            dtype = resolve_dtype(args.device, args.dtype)
             model = Qwen2(device=args.device, dtype=dtype, ctx_size=ctx_size)
         except ValueError as exc:
             parser.error(str(exc))

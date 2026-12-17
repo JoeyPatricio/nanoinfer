@@ -18,8 +18,14 @@ To load a local Qwen2 checkpoint offline, pass the directory containing
 uv run tinyserve --model ~/models/qwen
 ```
 
-The CLI uses BF16 on supported CUDA GPUs and FP32 on CPU otherwise.
-Use `uv run tinyserve --device cpu` to force CPU inference.
+The CLI defaults to CUDA when the installed PyTorch build supports the GPU.
+It uses native BF16 when available, FP16 on other supported CUDA GPUs, and
+FP32 on CPU. Use `--device cpu` to force CPU inference. Override precision
+with `--dtype fp16`, `--dtype bf16`, or `--dtype fp32`.
+
+```sh
+uv run tinyserve --device cuda --dtype fp16
+```
 
 Use `uv run tinyserve --ctx-size 8192` to change the default of 4096 positions.
 The checkpoint's `max_position_embeddings` sets the upper limit. The CLI
@@ -60,10 +66,11 @@ uv run python bench/baseline_hf.py
 
 ### Prefill and decode
 
-Run the batch-1 tinyserve benchmark on a CUDA GPU with native BF16 support.
+Both CUDA benchmarks accept the same `--dtype` choices as the CLI.
+Regenerating golden outputs requires native BF16. To benchmark FP16, run
 
 ```sh
-uv run python bench/benchmark.py
+uv run python bench/benchmark.py --dtype fp16
 ```
 
 The benchmark repeats the tokenized test prompts to build inputs of 32, 128,

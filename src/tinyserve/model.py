@@ -6,10 +6,33 @@ import torch.nn.functional as F
 from tinyserve.weights import load_config, load_generation_config, load_weights
 
 DEFAULT_CTX_SIZE = 4096
+DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16, "fp32": torch.float32}
 
 
 def default_device() -> str:
-    return "cuda" if torch.cuda.is_bf16_supported(including_emulation=False) else "cpu"
+    if not torch.cuda.is_available():
+        return "cpu"
+    # CUDA can see GPUs that this PyTorch build has no kernels for.
+    major, minor = torch.cuda.get_device_capability()
+    archs = torch.cuda.get_arch_list()
+    if any(f"sm_{major}{m}" in archs for m in range(minor + 1)):
+        return "cuda"
+    return "cpu"
+
+
+def resolve_dtype(device: str, dtype: str | None = None) -> torch.dtype:
+    if dtype is not None and dtype not in DTYPES:
+        raise ValueError(f"Unknown dtype: {dtype}")
+    if device == "cpu":
+        return DTYPES[dtype] if dtype else torch.float32
+    if default_device() != "cuda":
+        raise ValueError("CUDA is unavailable or unsupported by this PyTorch build")
+    bf16 = torch.cuda.is_bf16_supported(including_emulation=False)
+    if dtype == "bf16" and not bf16:
+        raise ValueError("This GPU lacks native BF16 support. Use --dtype fp16.")
+    if dtype is not None:
+        return DTYPES[dtype]
+    return torch.bfloat16 if bf16 else torch.float16
 
 
 def rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
@@ -64,7 +87,7 @@ class KVCache:
 class Qwen2:
     def __init__(
         self,
-        dtype: torch.dtype = torch.bfloat16,
+        dtype: torch.dtype | None = None,
         device: str = "cuda",
         model_path: Path | None = None,
         ctx_size: int = DEFAULT_CTX_SIZE,
@@ -74,6 +97,8 @@ class Qwen2:
             raise ValueError(
                 f"Context size must be between 1 and {c['max_position_embeddings']}"
             )
+        if dtype is None:
+            dtype = resolve_dtype(device)
         self.repetition_penalty = load_generation_config(model_path)["repetition_penalty"]
         self.w = {
             k: v.to(device=device, dtype=dtype)

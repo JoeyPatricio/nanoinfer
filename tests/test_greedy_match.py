@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+import torch
 
 from tinyserve.engine import generate
 
@@ -14,7 +15,9 @@ GOLDEN = json.loads((HERE / "golden.json").read_text())
 def model_and_tokenizer():
     from tinyserve.model import Qwen2, default_device
 
-    if default_device() != "cuda":
+    if default_device() != "cuda" or not torch.cuda.is_bf16_supported(
+        including_emulation=False
+    ):
         pytest.skip("Qwen golden outputs require BF16 CUDA")
 
     from transformers import AutoTokenizer

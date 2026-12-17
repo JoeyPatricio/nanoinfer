@@ -7,7 +7,7 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from tinyserve.engine import generate
-from tinyserve.model import Qwen2, default_device
+from tinyserve.model import DTYPES, Qwen2, resolve_dtype
 from tinyserve.weights import MODEL
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
@@ -32,8 +32,8 @@ def bench(name, run, inputs):
     return rate
 
 
-def bench_hf(inputs, write_golden):
-    hf = AutoModelForCausalLM.from_pretrained(MODEL, dtype=torch.bfloat16).cuda().eval()
+def bench_hf(inputs, write_golden, dtype):
+    hf = AutoModelForCausalLM.from_pretrained(MODEL, dtype=dtype).cuda().eval()
     if write_golden:
         golden = {}
         for i, ids in enumerate(inputs):
@@ -56,9 +56,14 @@ def main():
         action="store_true",
         help="Regenerate tests/golden.json with HF",
     )
+    parser.add_argument("--dtype", choices=DTYPES)
     args = parser.parse_args()
-    if default_device() != "cuda":
-        parser.error("This benchmark requires a CUDA GPU with native BF16 support.")
+    if args.write_golden and args.dtype not in (None, "bf16"):
+        parser.error("--write-golden requires BF16")
+    try:
+        dtype = resolve_dtype("cuda", "bf16" if args.write_golden else args.dtype)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     tok = AutoTokenizer.from_pretrained(MODEL)
     inputs = []
@@ -71,12 +76,12 @@ def main():
         )
         inputs.append(enc["input_ids"].cuda())
 
-    hf_rate = bench_hf(inputs, args.write_golden)
+    hf_rate = bench_hf(inputs, args.write_golden, dtype)
     if args.write_golden:
         return
     torch.cuda.empty_cache()
 
-    model = Qwen2()
+    model = Qwen2(dtype=dtype)
     # An unreachable EOS keeps tinyserve running for the full token budget.
     rate = bench("tinyserve", lambda ids: generate(model, ids, N, -1), inputs)
     print(f"tinyserve / HF: {rate / hf_rate:.2f}x")

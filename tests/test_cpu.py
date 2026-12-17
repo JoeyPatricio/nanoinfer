@@ -8,6 +8,28 @@ from tinyserve import model
 from tinyserve.engine import generate, greedy_step
 
 
+def test_cuda_precision(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_arch_list", lambda: ["sm_75", "sm_80"])
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda: (6, 1))
+    assert model.default_device() == "cpu"
+    assert model.resolve_dtype("cpu") == torch.float32
+    with pytest.raises(ValueError, match="unsupported"):
+        model.resolve_dtype("cuda", "fp16")
+
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda: (7, 5))
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda including_emulation: False)
+    assert model.resolve_dtype("cuda") == torch.float16
+    with pytest.raises(ValueError, match="native BF16"):
+        model.resolve_dtype("cuda", "bf16")
+
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda: (8, 6))
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda including_emulation: True)
+    assert model.resolve_dtype("cuda") == torch.bfloat16
+    assert model.resolve_dtype("cuda", "fp16") == torch.float16
+    assert model.resolve_dtype("cuda", "fp32") == torch.float32
+
+
 def test_greedy_step():
     logits = torch.tensor([[[9.0, 0.0, 1.0], [0.0, 3.0, 2.6]]])
     history = torch.tensor([[1, 1]])
@@ -70,6 +92,20 @@ def tiny_model(tmp_path):
     (tmp_path / "generation_config.json").write_text('{"repetition_penalty": 1.1}')
     save_file(weights, tmp_path / "model.safetensors")
     return model.Qwen2(dtype=torch.float32, device="cpu", model_path=tmp_path, ctx_size=5)
+
+
+def test_fp16_decode(tiny_model, tmp_path):
+    half = model.Qwen2(device="cpu", dtype=torch.float16, model_path=tmp_path, ctx_size=5)
+    ids = torch.tensor([[3, 1, 4]])
+    cache = half.make_cache(3)
+    assert all(w.dtype == torch.float16 for w in half.w.values())
+    assert cache.k.dtype == cache.v.dtype == torch.float16
+    half.forward(ids[:, :2], cache=cache)
+    logits = half.forward(ids[:, 2:], cache=cache)
+    assert logits.dtype == torch.float16
+    assert torch.isfinite(logits).all()
+    expected = tiny_model.forward(ids, last_token_only=True)
+    torch.testing.assert_close(logits.float(), expected, atol=0.005, rtol=0.005)
 
 
 @pytest.mark.parametrize("last_token_only", [False, True])
