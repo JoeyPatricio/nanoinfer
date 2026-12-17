@@ -11,6 +11,13 @@ the model from Hugging Face. Type `exit` to quit.
 uv run tinyserve
 ```
 
+To load a local Qwen2 checkpoint offline, pass the directory containing
+`config.json`, `generation_config.json`, `model.safetensors`, and the tokenizer files.
+
+```sh
+uv run tinyserve --model ~/models/qwen
+```
+
 The CLI uses BF16 on supported CUDA GPUs and FP32 on CPU otherwise.
 Use `uv run tinyserve --device cpu` to force CPU inference.
 

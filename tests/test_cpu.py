@@ -1,5 +1,8 @@
+import json
+
 import pytest
 import torch
+from safetensors.torch import save_file
 
 from tinyserve import model
 from tinyserve.engine import generate, greedy_step
@@ -32,7 +35,7 @@ def test_generate(limit, expected):
 
 
 @pytest.fixture
-def tiny_model(monkeypatch):
+def tiny_model(tmp_path):
     cfg = {
         "num_hidden_layers": 2,
         "num_attention_heads": 4,
@@ -62,12 +65,10 @@ def tiny_model(monkeypatch):
         weights[layer + "mlp.up_proj.weight"] = rand(32, 16)
         weights[layer + "mlp.down_proj.weight"] = rand(16, 32)
 
-    monkeypatch.setattr(model, "load_config", lambda: cfg)
-    monkeypatch.setattr(
-        model, "load_generation_config", lambda: {"repetition_penalty": 1.1}
-    )
-    monkeypatch.setattr(model, "load_weights", lambda device: weights)
-    return model.Qwen2(dtype=torch.float32, device="cpu")
+    (tmp_path / "config.json").write_text(json.dumps(cfg))
+    (tmp_path / "generation_config.json").write_text('{"repetition_penalty": 1.1}')
+    save_file(weights, tmp_path / "model.safetensors")
+    return model.Qwen2(dtype=torch.float32, device="cpu", model_path=tmp_path)
 
 
 @pytest.mark.parametrize("last_token_only", [False, True])

@@ -10,18 +10,33 @@ from safetensors.torch import load_file
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 
+
 @cache
-def model_dir() -> Path:
+def _default_model_dir() -> Path:
     return Path(snapshot_download(MODEL))
 
-def load_config() -> dict[str, Any]:
-    return json.loads((model_dir() / "config.json").read_text())
 
-def load_generation_config() -> dict[str, Any]:
-    return json.loads((model_dir() / "generation_config.json").read_text())
+def model_dir(path: Path | None = None) -> Path:
+    if path is None:
+        return _default_model_dir()
+    if not path.is_dir():
+        raise NotADirectoryError(path)
+    return path
 
-def load_weights(device: str = "cuda") -> dict[str, torch.Tensor]:
-    return load_file(str(model_dir() / "model.safetensors"), device=device)
+
+def load_config(path: Path | None = None) -> dict[str, Any]:
+    return json.loads((model_dir(path) / "config.json").read_text())
+
+
+def load_generation_config(path: Path | None = None) -> dict[str, Any]:
+    return json.loads((model_dir(path) / "generation_config.json").read_text())
+
+
+def load_weights(
+    device: str = "cuda", path: Path | None = None
+) -> dict[str, torch.Tensor]:
+    return load_file(str(model_dir(path) / "model.safetensors"), device=device)
+
 
 if __name__ == "__main__":
     cfg = load_config()

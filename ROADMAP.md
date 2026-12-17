@@ -1,7 +1,6 @@
 ## Core inference
 
-- Last-token logits during generation *
-- Local model loading and configurable context lengths *
+- Configurable context lengths *
 - FP16 inference *
 - GPU-side sampling with temperature and top-p *
 - CLI streaming and cancellation *

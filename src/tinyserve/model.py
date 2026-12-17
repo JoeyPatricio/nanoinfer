@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import torch
 import torch.nn.functional as F
 
@@ -58,11 +60,17 @@ class KVCache:
 
 
 class Qwen2:
-    def __init__(self, dtype: torch.dtype = torch.bfloat16, device: str = "cuda") -> None:
-        c = self.cfg = load_config()
-        self.repetition_penalty = load_generation_config()["repetition_penalty"]
+    def __init__(
+        self,
+        dtype: torch.dtype = torch.bfloat16,
+        device: str = "cuda",
+        model_path: Path | None = None,
+    ) -> None:
+        c = self.cfg = load_config(model_path)
+        self.repetition_penalty = load_generation_config(model_path)["repetition_penalty"]
         self.w = {
-            k: v.to(device=device, dtype=dtype) for k, v in load_weights("cpu").items()
+            k: v.to(device=device, dtype=dtype)
+            for k, v in load_weights("cpu", model_path).items()
         }
         self.n_layers = c["num_hidden_layers"]
         self.n_heads = c["num_attention_heads"]
