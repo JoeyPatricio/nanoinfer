@@ -18,7 +18,9 @@ class CountingModel:
     def make_cache(self, max_seq_len):
         return None
 
-    def forward(self, ids, *, cache=None):
+    def forward(self, ids, *, cache=None, last_token_only=False):
+        assert last_token_only
+        ids = ids[:, -1:]
         return torch.nn.functional.one_hot(ids + 1, num_classes=10).float()
 
 
@@ -68,12 +70,14 @@ def tiny_model(monkeypatch):
     return model.Qwen2(dtype=torch.float32, device="cpu")
 
 
-def test_cached_decode(tiny_model):
+@pytest.mark.parametrize("last_token_only", [False, True])
+def test_cached_decode(tiny_model, last_token_only):
     ids = torch.tensor([[3, 1, 4, 1, 5]])
     cache = tiny_model.make_cache(ids.shape[1])
     expected = tiny_model.forward(ids)
-    prefill = tiny_model.forward(ids[:, :3], cache=cache)
-    torch.testing.assert_close(prefill, expected[:, :3])
+    prefill = tiny_model.forward(ids[:, :3], cache=cache, last_token_only=last_token_only)
+    expected_prefill = expected[:, 2:3] if last_token_only else expected[:, :3]
+    torch.testing.assert_close(prefill, expected_prefill)
     assert cache.length == 3
 
     for i in (3, 4):

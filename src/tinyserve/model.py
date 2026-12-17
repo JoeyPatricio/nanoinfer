@@ -141,6 +141,7 @@ class Qwen2:
         positions: torch.Tensor | None = None,
         *,
         cache: KVCache | None = None,
+        last_token_only: bool = False,
     ) -> torch.Tensor:
         T = ids.shape[1]
         start = cache.length if cache is not None else 0
@@ -157,5 +158,7 @@ class Qwen2:
             x = self.layer(x, i, positions, cache)  # (B, T, 1536)
         if cache is not None:
             cache.length += T
+        if last_token_only:
+            x = x[:, -1:, :]
         x = rms_norm(x, self.w["model.norm.weight"], self.eps)
-        return F.linear(x, self.w["model.embed_tokens.weight"])  # (B, T, 151936)
+        return F.linear(x, self.w["model.embed_tokens.weight"])

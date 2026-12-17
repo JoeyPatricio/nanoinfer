@@ -25,12 +25,14 @@ class TimedModel:
     def make_cache(self, max_seq_len):
         return self.model.make_cache(max_seq_len)
 
-    def forward(self, ids, *, cache=None):
+    def forward(self, ids, *, cache=None, last_token_only=False):
         if cache.length == 0:
             if ids.is_cuda:
                 torch.cuda.synchronize()
             start = perf_counter()
-            logits = self.model.forward(ids, cache=cache)
+            logits = self.model.forward(
+                ids, cache=cache, last_token_only=last_token_only
+            )
             if ids.is_cuda:
                 torch.cuda.synchronize()
             self.prefill = perf_counter() - start
@@ -39,7 +41,7 @@ class TimedModel:
         if self.first_token is None:
             # generate() has already read the first token for its EOS check.
             self.first_token = perf_counter()
-        return self.model.forward(ids, cache=cache)
+        return self.model.forward(ids, cache=cache, last_token_only=last_token_only)
 
 
 def measure(model, ids, new_tokens):

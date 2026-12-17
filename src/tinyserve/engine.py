@@ -11,7 +11,11 @@ class Model(Protocol):
     def make_cache(self, max_seq_len: int) -> KVCache | None: ...
 
     def forward(
-        self, ids: torch.Tensor, *, cache: KVCache | None = None
+        self,
+        ids: torch.Tensor,
+        *,
+        cache: KVCache | None = None,
+        last_token_only: bool = False,
     ) -> torch.Tensor: ...
 
 
@@ -36,7 +40,7 @@ def generate(
     tokens = ids.new_empty((ids.shape[0], total))
     tokens[:, :prompt_len] = ids
     for i in range(prompt_len, total):
-        logits = model.forward(ids, cache=cache)
+        logits = model.forward(ids, cache=cache, last_token_only=True)
         ids = greedy_step(logits, tokens[:, :i], model.repetition_penalty)
         tokens[:, i : i + 1] = ids
         if ids.item() == eos_token_id:
