@@ -1,7 +1,3 @@
-## Core inference
-
-- CLI streaming and cancellation *
-
 ## Serving and scheduling
 
 - OpenAI-compatible streaming API

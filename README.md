@@ -5,7 +5,14 @@ single consumer GPU. The goal is to make modern inference techniques easy
 to follow in code and measure on affordable hardware.
 
 Run from the repository root with `uv` installed. The first run downloads
-the model from Hugging Face. Type `exit` to quit.
+the model from Hugging Face. Responses stream as the model generates them.
+Press `Ctrl+C` to stop a response and return to `>>>`. Use the up and down
+arrows to recall prompts from this session. Each prompt starts a new request.
+Type `exit` or press `Ctrl+D` to quit.
+
+After each response, the terminal shows the generated token count (including
+EOS), decode speed, and time to first token (TTFT). Set `NO_COLOR=1` to disable
+colors. Piped output contains only the responses.
 
 ```sh
 uv run tinyserve

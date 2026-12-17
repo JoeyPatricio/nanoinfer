@@ -1,4 +1,5 @@
 import math
+from collections.abc import Generator
 from typing import Protocol
 
 import torch
@@ -52,17 +53,17 @@ def sample(
 
 
 @torch.inference_mode()
-def generate(
+def generate_stream(
     model: Model,
     ids: torch.Tensor,
     max_new_tokens: int,
     eos_token_id: int,
     temperature: float = 0.0,
     top_k: int = 0,
-) -> torch.Tensor:
+) -> Generator[torch.Tensor]:
     validate_sampling(temperature, top_k)
     if max_new_tokens <= 0:
-        return ids[:, :0]
+        return
     prompt_len = ids.shape[1]
     total = prompt_len + max_new_tokens
     cache = model.make_cache(total - 1)
@@ -74,6 +75,20 @@ def generate(
             logits, tokens[:, :i], model.repetition_penalty, temperature, top_k
         )
         tokens[:, i : i + 1] = ids
+        yield ids
         if ids.item() == eos_token_id:
             break
-    return tokens[:, prompt_len : i + 1]
+
+
+@torch.inference_mode()
+def generate(
+    model: Model,
+    ids: torch.Tensor,
+    max_new_tokens: int,
+    eos_token_id: int,
+    temperature: float = 0.0,
+    top_k: int = 0,
+) -> torch.Tensor:
+    stream = generate_stream(model, ids, max_new_tokens, eos_token_id, temperature, top_k)
+    tokens = list(stream)
+    return torch.cat(tokens, dim=1) if tokens else ids[:, :0]

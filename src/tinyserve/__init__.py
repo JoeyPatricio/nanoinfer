@@ -1,11 +1,15 @@
 def main() -> None:
     import argparse
+    import os
+    import sys
+    from contextlib import closing
     from pathlib import Path
+    from time import perf_counter
 
     from huggingface_hub.utils import disable_progress_bars
-    from transformers import AutoTokenizer
+    from transformers import AutoTokenizer, TextStreamer
 
-    from tinyserve.engine import generate, validate_sampling
+    from tinyserve.engine import generate_stream, validate_sampling
     from tinyserve.model import (
         DEFAULT_CTX_SIZE,
         DTYPES,
@@ -13,7 +17,7 @@ def main() -> None:
         default_device,
         resolve_dtype,
     )
-    from tinyserve.weights import model_dir
+    from tinyserve.weights import MODEL, model_dir
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--temperature", type=float, default=0.0)
@@ -55,8 +59,31 @@ def main() -> None:
     except ValueError as exc:
         parser.error(str(exc))
 
+    interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    color = interactive and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
+    prompt_text = ">>> " if interactive else ""
+    if interactive:
+        import readline  # Enable line editing and in-session history.
+
+        if color:
+            prompt_text = "\001\033[32m\002>>>\001\033[0m\002 "
+        name = path.resolve().name if args.model else MODEL.split("/")[-1]
+        precision = next(key for key, value in DTYPES.items() if value == dtype)
+        print("tinyserve")
+        print(f"{name} {device.upper()} {precision.upper()} {args.ctx_size} ctx\n")
+
     while True:
-        prompt = input(">>> ")
+        try:
+            prompt = input(prompt_text)
+        except KeyboardInterrupt:
+            print()
+            continue
+        except EOFError:
+            if interactive:
+                print()
+            break
+        if not prompt.strip():
+            continue
         if prompt == "exit":
             break
 
@@ -68,9 +95,13 @@ def main() -> None:
         )
         prompt_len = enc["input_ids"].shape[1]
         if prompt_len > args.ctx_size:
-            print(f"Prompt has {prompt_len} tokens, exceeding --ctx-size {args.ctx_size}.")
+            print(
+                f"Prompt has {prompt_len} tokens, exceeding --ctx-size {args.ctx_size}.",
+                file=sys.stderr,
+            )
             continue
-        out = generate(
+        streamer = TextStreamer(tok, skip_special_tokens=True)
+        stream = generate_stream(
             model,
             enc["input_ids"].to(device),
             max_new_tokens=min(256, args.ctx_size - prompt_len + 1),
@@ -78,4 +109,28 @@ def main() -> None:
             temperature=args.temperature,
             top_k=args.top_k,
         )
-        print(tok.decode(out[0], skip_special_tokens=True))
+        if interactive:
+            print()
+        start = perf_counter()
+        try:
+            with closing(stream):
+                for count, token in enumerate(stream, 1):
+                    token = token.cpu()
+                    last = perf_counter()
+                    if count == 1:
+                        first = last
+                    streamer.put(token)
+        except KeyboardInterrupt:
+            streamer.end()
+            print("Generation cancelled.\n", file=sys.stderr)
+            continue
+        streamer.end()
+        if interactive:
+            stats = "1 token" if count == 1 else f"{count} tokens"
+            if count > 1:
+                stats += f" · {(count - 1) / (last - first):.1f} tok/s"
+            stats += f" · {(first - start) * 1000:.0f} ms TTFT"
+            line = f"[{stats}]"
+            if color:
+                line = f"\033[2m{line}\033[0m"
+            print(f"\n{line}\n")

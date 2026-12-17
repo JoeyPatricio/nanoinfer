@@ -1,3 +1,4 @@
+import warnings
 from pathlib import Path
 
 import torch
@@ -13,7 +14,15 @@ def default_device() -> str:
     if not torch.cuda.is_available():
         return "cpu"
     # CUDA can see GPUs that this PyTorch build has no kernels for.
-    major, minor = torch.cuda.get_device_capability()
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=r"Found GPU\d+ .* which is of compute capability"
+            r"|\s*.* with CUDA capability sm_\d+ is not compatible with the current PyTorch",
+            category=UserWarning,
+            module=r"torch\.cuda$",
+        )
+        major, minor = torch.cuda.get_device_capability()
     archs = torch.cuda.get_arch_list()
     if any(f"sm_{major}{m}" in archs for m in range(minor + 1)):
         return "cuda"

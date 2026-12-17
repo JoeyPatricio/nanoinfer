@@ -5,7 +5,7 @@ import torch
 from safetensors.torch import save_file
 
 from tinyserve import model
-from tinyserve.engine import generate, sample
+from tinyserve.engine import generate, generate_stream, sample
 
 
 def test_cuda_precision(monkeypatch):
@@ -70,6 +70,17 @@ def test_generate(limit, expected):
     ids = torch.tensor([[1, 2]])
     out = generate(CountingModel(), ids, max_new_tokens=limit, eos_token_id=5)
     assert out.tolist() == [expected]
+    stream = generate_stream(CountingModel(), ids, max_new_tokens=limit, eos_token_id=5)
+    assert [token.item() for token in stream] == expected
+
+
+def test_cancel_stream(tiny_model):
+    ids = torch.tensor([[1, 2, 3]])
+    stream = generate_stream(tiny_model, ids, 3, eos_token_id=-1)
+    first = next(stream)
+    stream.close()
+    assert list(stream) == []
+    assert torch.equal(first, generate(tiny_model, ids, 1, eos_token_id=-1))
 
 
 @pytest.mark.parametrize("temperature, top_k", [(-1, 0), (float("nan"), 0), (1, -1)])
