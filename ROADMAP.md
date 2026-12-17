@@ -1,6 +1,5 @@
 ## Core inference
 
-- GPU-side sampling with temperature and top-p *
 - CLI streaming and cancellation *
 
 ## Serving and scheduling

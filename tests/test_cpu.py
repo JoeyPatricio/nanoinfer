@@ -5,7 +5,7 @@ import torch
 from safetensors.torch import save_file
 
 from tinyserve import model
-from tinyserve.engine import generate, greedy_step
+from tinyserve.engine import generate, sample
 
 
 def test_cuda_precision(monkeypatch):
@@ -30,11 +30,27 @@ def test_cuda_precision(monkeypatch):
     assert model.resolve_dtype("cuda", "fp32") == torch.float32
 
 
-def test_greedy_step():
+def test_sample():
     logits = torch.tensor([[[9.0, 0.0, 1.0], [0.0, 3.0, 2.6]]])
     history = torch.tensor([[1, 1]])
-    assert greedy_step(logits, history, 1.1).tolist() == [[1]]
-    assert greedy_step(logits, history, 2.0).tolist() == [[2]]
+    assert sample(logits, history, 1.1).tolist() == [[1]]
+    assert sample(logits, history, 2.0).tolist() == [[2]]
+
+
+def test_top_k_sampling(monkeypatch):
+    logits = torch.tensor([[[0.0, 1.0, 2.0, 3.0]]])
+    history = torch.tensor([[0]])
+
+    assert sample(logits, history, 1.0, temperature=0.5, top_k=1).tolist() == [[3]]
+
+    def pick_second(probs, num_samples):
+        expected = torch.softmax(torch.tensor([[6.0, 4.0]]), dim=-1)
+        torch.testing.assert_close(probs, expected)
+        return torch.tensor([[1]])
+
+    monkeypatch.setattr(torch, "multinomial", pick_second)
+    token = sample(logits, history, 1.0, temperature=0.5, top_k=2)
+    assert token.tolist() == [[2]]
 
 
 class CountingModel:
@@ -54,6 +70,12 @@ def test_generate(limit, expected):
     ids = torch.tensor([[1, 2]])
     out = generate(CountingModel(), ids, max_new_tokens=limit, eos_token_id=5)
     assert out.tolist() == [expected]
+
+
+@pytest.mark.parametrize("temperature, top_k", [(-1, 0), (float("nan"), 0), (1, -1)])
+def test_invalid_sampling(temperature, top_k):
+    with pytest.raises(ValueError, match="temperature|top_k"):
+        generate(CountingModel(), torch.tensor([[1]]), 1, 5, temperature, top_k)
 
 
 @pytest.fixture
@@ -158,7 +180,7 @@ def test_generation_limits(tiny_model):
 
     prefix = ids
     for _ in range(3):
-        token = greedy_step(
+        token = sample(
             tiny_model.forward(prefix), prefix, tiny_model.repetition_penalty
         )
         prefix = torch.cat([prefix, token], dim=1)

@@ -27,6 +27,15 @@ with `--dtype fp16`, `--dtype bf16`, or `--dtype fp32`.
 uv run tinyserve --device cuda --dtype fp16
 ```
 
+Generation is greedy by default. Use a positive temperature to sample.
+`--top-k` limits sampling to the highest-scoring tokens. Leave it at zero
+to sample from the full vocabulary. The same flags work in `bench/benchmark.py`
+when benchmarking tinyserve.
+
+```sh
+uv run tinyserve --temperature 0.7 --top-k 40
+```
+
 Use `uv run tinyserve --ctx-size 8192` to change the default of 4096 positions.
 The checkpoint's `max_position_embeddings` sets the upper limit. The CLI
 rejects prompts that exceed the limit and shortens the 256-token response

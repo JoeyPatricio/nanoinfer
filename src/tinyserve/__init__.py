@@ -5,7 +5,7 @@ def main() -> None:
     from huggingface_hub.utils import disable_progress_bars
     from transformers import AutoTokenizer
 
-    from tinyserve.engine import generate
+    from tinyserve.engine import generate, validate_sampling
     from tinyserve.model import (
         DEFAULT_CTX_SIZE,
         DTYPES,
@@ -16,6 +16,8 @@ def main() -> None:
     from tinyserve.weights import model_dir
 
     parser = argparse.ArgumentParser()
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--top-k", type=int, default=0)
     parser.add_argument("--dtype", choices=DTYPES)
     parser.add_argument(
         "--ctx-size",
@@ -32,6 +34,7 @@ def main() -> None:
     args = parser.parse_args()
     device = args.device or default_device()
     try:
+        validate_sampling(args.temperature, args.top_k)
         dtype = resolve_dtype(device, args.dtype)
     except ValueError as exc:
         parser.error(str(exc))
@@ -72,5 +75,7 @@ def main() -> None:
             enc["input_ids"].to(device),
             max_new_tokens=min(256, args.ctx_size - prompt_len + 1),
             eos_token_id=tok.eos_token_id,
+            temperature=args.temperature,
+            top_k=args.top_k,
         )
         print(tok.decode(out[0], skip_special_tokens=True))

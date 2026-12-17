@@ -9,7 +9,7 @@ from urllib.request import urlopen
 import torch
 from transformers import AutoTokenizer
 
-from tinyserve.engine import generate
+from tinyserve.engine import generate, validate_sampling
 from tinyserve.model import DEFAULT_CTX_SIZE, DTYPES, Qwen2, resolve_dtype
 from tinyserve.weights import MODEL
 
@@ -44,13 +44,15 @@ class TimedModel:
         return self.model.forward(ids, cache=cache, last_token_only=last_token_only)
 
 
-def measure(model, ids, new_tokens):
+def measure(model, ids, new_tokens, *, temperature=0.0, top_k=0):
     timed = TimedModel(model)
     if ids.is_cuda:
         torch.cuda.synchronize()
         torch.cuda.reset_peak_memory_stats()
     start = perf_counter()
-    out = generate(timed, ids, new_tokens, eos_token_id=-1)
+    out = generate(
+        timed, ids, new_tokens, eos_token_id=-1, temperature=temperature, top_k=top_k
+    )
     if ids.is_cuda:
         torch.cuda.synchronize()
     end = perf_counter()
@@ -112,6 +114,8 @@ def main():
     parser.add_argument(
         "--prompt-lengths", type=int, nargs="+", default=[32, 128, 512, 1024, 2048]
     )
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--top-k", type=int, default=0)
     parser.add_argument("--dtype", choices=DTYPES)
     parser.add_argument("--ctx-size", type=int, help="Maximum tinyserve sequence positions")
     parser.add_argument("--new-tokens", type=int, default=256)
@@ -131,6 +135,8 @@ def main():
     if args.llama_port is not None:
         if args.ctx_size is not None or args.dtype is not None:
             parser.error("--ctx-size and --dtype apply only to tinyserve")
+        if args.temperature or args.top_k:
+            parser.error("The llama-server benchmark uses greedy decoding")
         label = f"llama-server on port {args.llama_port}"
         run = partial(measure_llama, args.llama_port)
     else:
@@ -141,13 +147,16 @@ def main():
                 f"Prompt plus generated tokens minus one exceeds {ctx_size} positions"
             )
         try:
+            validate_sampling(args.temperature, args.top_k)
             dtype = resolve_dtype(args.device, args.dtype)
             model = Qwen2(device=args.device, dtype=dtype, ctx_size=ctx_size)
         except ValueError as exc:
             parser.error(str(exc))
         device = torch.cuda.get_device_name() if cuda else "CPU"
         label = f"{MODEL} | {device} | {dtype}"
-        run = partial(measure, model)
+        if args.temperature:
+            label += f" | temperature {args.temperature} | top-k {args.top_k}"
+        run = partial(measure, model, temperature=args.temperature, top_k=args.top_k)
 
     prompts = json.loads(
         (Path(__file__).resolve().parents[1] / "tests/prompts.json").read_text()
@@ -184,7 +193,10 @@ def main():
             if inputs.is_cuda:
                 activities.append(torch.profiler.ProfilerActivity.CUDA)
             with torch.profiler.profile(activities=activities) as trace:
-                generate(model, inputs, args.new_tokens, eos_token_id=-1)
+                generate(
+                    model, inputs, args.new_tokens, eos_token_id=-1,
+                    temperature=args.temperature, top_k=args.top_k,
+                )
             trace.export_chrome_trace(str(args.trace))
 
 
