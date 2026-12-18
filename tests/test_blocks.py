@@ -1,9 +1,9 @@
 import pytest, torch
 from transformers import AutoModelForCausalLM
-from leanserve.model import Qwen2, default_device, rms_norm
-from leanserve.weights import MODEL
+from nanoinfer.model import Qwen2, default_device, rms_norm
+from nanoinfer.weights import MODEL
 from transformers.models.qwen2.modeling_qwen2 import apply_rotary_pos_emb
-from leanserve.model import apply_rope
+from nanoinfer.model import apply_rope
 
 DEVICE = default_device()
 

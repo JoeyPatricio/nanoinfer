@@ -1,23 +1,23 @@
-# leanserve
+# nanoinfer
 
-[![PyPI version](https://img.shields.io/pypi/v/leanserve)](https://pypi.org/project/leanserve/)
+[![PyPI version](https://img.shields.io/pypi/v/nanoinfer)](https://pypi.org/project/nanoinfer/)
 
-leanserve is a PyTorch inference engine for small language models on a single
+nanoinfer is a PyTorch inference engine for small language models on a single
 consumer GPU. It runs Qwen2 models on CUDA or CPU and streams responses to
 the terminal.
 
 ## Quick start
 
-Install leanserve with Python 3.12 or later.
+Install nanoinfer with Python 3.12 or later.
 
 ```sh
-pip install leanserve
-leanserve
+pip install nanoinfer
+nanoinfer
 ```
 
 The first run downloads Qwen2.5-1.5B-Instruct from Hugging Face. Enter a
 prompt at `>>>`. Each prompt starts a new request. After each response,
-leanserve reports the token count, decode speed, and time to first token (TTFT).
+nanoinfer reports the token count, decode speed, and time to first token (TTFT).
 
 Press `Ctrl+C` to stop generation or `Ctrl+D` to quit. Piped output contains
 only the response text.
@@ -57,7 +57,7 @@ Qwen2.5-1.5B-Instruct on an NVIDIA RTX 3060 (12 GB), BF16, batch size 1.
 | Engine | Tokens/s | Relative throughput |
 | --- | ---: | ---: |
 | Hugging Face Transformers `generate()` | 37.6 | 1.00x |
-| leanserve | 39.7 | 1.06x |
+| nanoinfer | 39.7 | 1.06x |
 
 Throughput includes prefill and decoding. Each engine ran one warmup,
 then generated 256 tokens for each of [20 prompts](tests/prompts.json).
@@ -107,10 +107,10 @@ uv run python bench/benchmark.py --device cpu --prompt-lengths 32 128 --new-toke
 <summary>llama.cpp comparison</summary>
 
 On the same RTX 3060, llama.cpp build 12714 (`0ce7f213b`) decoded about
-twice as fast as leanserve. Both used identical prompt token IDs, BF16
+twice as fast as nanoinfer. Both used identical prompt token IDs, BF16
 weights and KV cache, greedy decoding, and a 1.1 repetition penalty.
 
-| Prompt tokens | leanserve TTFT (ms) | llama.cpp TTFT (ms) | leanserve tok/s | llama.cpp tok/s |
+| Prompt tokens | nanoinfer TTFT (ms) | llama.cpp TTFT (ms) | nanoinfer tok/s | llama.cpp tok/s |
 | ---: | ---: | ---: | ---: | ---: |
 | 32 | 25.81 | 19.18 | 40.50 | 82.39 |
 | 128 | 26.35 | 25.54 | 40.35 | 82.07 |
@@ -126,7 +126,7 @@ llama-server -m model.gguf --host 127.0.0.1 --port 18764 -ngl 99 -np 1 \
   -c 4096 -b 2048 -ub 2048 -ctk bf16 -ctv bf16 -fa auto --no-cache-prompt -cram 0
 ```
 
-In a second terminal, run the same prompt sweep from the leanserve root.
+In a second terminal, run the same prompt sweep from the nanoinfer root.
 
 ```sh
 uv run python bench/benchmark.py --llama-port 18764
@@ -135,7 +135,7 @@ uv run python bench/benchmark.py --llama-port 18764
 The client uses server timings, excluding HTTP overhead. The server's
 prompt timer includes first-token sampling, so the client reports it as
 TTFT and marks forward-only prefill and PyTorch memory metrics as `n/a`.
-Both engines generate 256 tokens. llama.cpp suppresses EOS while leanserve
+Both engines generate 256 tokens. llama.cpp suppresses EOS while nanoinfer
 continues past it, so generated sequences can differ.
 
 </details>
@@ -144,7 +144,7 @@ continues past it, so generated sequences can differ.
 <summary>Profiling with PyTorch and Perfetto</summary>
 
 ```sh
-uv run python bench/benchmark.py --prompt-lengths 512 --new-tokens 5 --trace /tmp/leanserve.json
+uv run python bench/benchmark.py --prompt-lengths 512 --new-tokens 5 --trace /tmp/nanoinfer.json
 ```
 
 Open the trace in Perfetto to inspect prefill and four cached decode steps.
@@ -155,7 +155,7 @@ request after the timed runs.
 
 ## Development
 
-From the repository root, run `uv run leanserve` to start the CLI from source.
+From the repository root, run `uv run nanoinfer` to start the CLI from source.
 Use the same directory for the benchmark and test commands.
 
 The CPU tests use a randomly initialized Qwen2 model and require no checkpoint download.

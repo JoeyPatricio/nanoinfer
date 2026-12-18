@@ -1,4 +1,4 @@
-# src/leanserve/weights.py
+# src/nanoinfer/weights.py
 import json
 from functools import cache
 from pathlib import Path

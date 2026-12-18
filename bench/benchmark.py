@@ -9,9 +9,9 @@ from urllib.request import urlopen
 import torch
 from transformers import AutoTokenizer
 
-from leanserve.engine import generate, validate_sampling
-from leanserve.model import DEFAULT_CTX_SIZE, DTYPES, Qwen2, resolve_dtype
-from leanserve.weights import MODEL
+from nanoinfer.engine import generate, validate_sampling
+from nanoinfer.model import DEFAULT_CTX_SIZE, DTYPES, Qwen2, resolve_dtype
+from nanoinfer.weights import MODEL
 
 
 class TimedModel:
@@ -102,14 +102,14 @@ def measure_llama(port, tokens, new_tokens):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Benchmark leanserve or llama.cpp at batch size 1."
+        description="Benchmark nanoinfer or llama.cpp at batch size 1."
     )
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     group.add_argument(
         "--llama-port",
         type=int,
-        help="Benchmark a local llama-server instead of leanserve",
+        help="Benchmark a local llama-server instead of nanoinfer",
     )
     parser.add_argument(
         "--prompt-lengths", type=int, nargs="+", default=[32, 128, 512, 1024, 2048]
@@ -117,24 +117,24 @@ def main():
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--top-k", type=int, default=0)
     parser.add_argument("--dtype", choices=DTYPES)
-    parser.add_argument("--ctx-size", type=int, help="Maximum leanserve sequence positions")
+    parser.add_argument("--ctx-size", type=int, help="Maximum nanoinfer sequence positions")
     parser.add_argument("--new-tokens", type=int, default=256)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(
         "--trace",
         type=Path,
-        help="Export a separate leanserve profiler trace for one prompt length",
+        help="Export a separate nanoinfer profiler trace for one prompt length",
     )
     args = parser.parse_args()
     if args.trace and (args.llama_port is not None or len(args.prompt_lengths) != 1):
-        parser.error("--trace requires leanserve and one --prompt-lengths value")
+        parser.error("--trace requires nanoinfer and one --prompt-lengths value")
     if min(args.prompt_lengths) < 1 or args.new_tokens < 2 or args.repeats < 1:
         parser.error(
             "Use positive prompt lengths, at least 2 new tokens and at least 1 repeat"
         )
     if args.llama_port is not None:
         if args.ctx_size is not None or args.dtype is not None:
-            parser.error("--ctx-size and --dtype apply only to leanserve")
+            parser.error("--ctx-size and --dtype apply only to nanoinfer")
         if args.temperature or args.top_k:
             parser.error("The llama-server benchmark uses greedy decoding")
         label = f"llama-server on port {args.llama_port}"

@@ -6,9 +6,9 @@ from pathlib import Path
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from leanserve.engine import generate
-from leanserve.model import DTYPES, Qwen2, resolve_dtype
-from leanserve.weights import MODEL
+from nanoinfer.engine import generate
+from nanoinfer.model import DTYPES, Qwen2, resolve_dtype
+from nanoinfer.weights import MODEL
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
 N = 256
@@ -50,7 +50,7 @@ def bench_hf(inputs, write_golden, dtype):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Compare HF and leanserve on CUDA.")
+    parser = argparse.ArgumentParser(description="Compare HF and nanoinfer on CUDA.")
     parser.add_argument(
         "--write-golden",
         action="store_true",
@@ -82,9 +82,9 @@ def main():
     torch.cuda.empty_cache()
 
     model = Qwen2(dtype=dtype)
-    # An unreachable EOS keeps leanserve running for the full token budget.
-    rate = bench("leanserve", lambda ids: generate(model, ids, N, -1), inputs)
-    print(f"leanserve / HF: {rate / hf_rate:.2f}x")
+    # An unreachable EOS keeps nanoinfer running for the full token budget.
+    rate = bench("nanoinfer", lambda ids: generate(model, ids, N, -1), inputs)
+    print(f"nanoinfer / HF: {rate / hf_rate:.2f}x")
 
 
 if __name__ == "__main__":

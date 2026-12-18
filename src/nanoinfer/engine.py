@@ -4,7 +4,7 @@ from typing import Protocol
 
 import torch
 
-from leanserve.model import KVCache
+from nanoinfer.model import KVCache
 
 
 class Model(Protocol):

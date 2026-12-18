@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from leanserve.engine import generate
+from nanoinfer.engine import generate
 
 HERE = Path(__file__).parent
 PROMPTS = json.loads((HERE / "prompts.json").read_text())
@@ -13,7 +13,7 @@ GOLDEN = json.loads((HERE / "golden.json").read_text())
 
 @pytest.fixture(scope="module")
 def model_and_tokenizer():
-    from leanserve.model import Qwen2, default_device
+    from nanoinfer.model import Qwen2, default_device
 
     if default_device() != "cuda" or not torch.cuda.is_bf16_supported(
         including_emulation=False
@@ -22,7 +22,7 @@ def model_and_tokenizer():
 
     from transformers import AutoTokenizer
 
-    from leanserve.weights import MODEL
+    from nanoinfer.weights import MODEL
 
     return Qwen2(), AutoTokenizer.from_pretrained(MODEL)
 
