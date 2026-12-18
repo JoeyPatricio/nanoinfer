@@ -1,15 +1,18 @@
 # leanserve
 
+[![PyPI version](https://img.shields.io/pypi/v/leanserve)](https://pypi.org/project/leanserve/)
+
 leanserve is a PyTorch inference engine for small language models on a single
 consumer GPU. It runs Qwen2 models on CUDA or CPU and streams responses to
 the terminal.
 
 ## Quick start
 
-Run from the repository root with `uv` installed.
+Install leanserve with Python 3.12 or later.
 
 ```sh
-uv run leanserve
+pip install leanserve
+leanserve
 ```
 
 The first run downloads Qwen2.5-1.5B-Instruct from Hugging Face. Enter a
@@ -150,7 +153,10 @@ request after the timed runs.
 
 </details>
 
-## Tests
+## Development
+
+From the repository root, run `uv run leanserve` to start the CLI from source.
+Use the same directory for the benchmark and test commands.
 
 The CPU tests use a randomly initialized Qwen2 model and require no checkpoint download.
 
