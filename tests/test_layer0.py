@@ -1,7 +1,7 @@
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from tinyserve.model import Qwen2, default_device
-from tinyserve.weights import MODEL
+from leanserve.model import Qwen2, default_device
+from leanserve.weights import MODEL
 
 
 def test_layer0_matches_hf():

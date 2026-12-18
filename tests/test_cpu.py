@@ -4,8 +4,8 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
-from tinyserve import model
-from tinyserve.engine import generate, generate_stream, sample
+from leanserve import model
+from leanserve.engine import generate, generate_stream, sample
 
 
 def test_cuda_precision(monkeypatch):

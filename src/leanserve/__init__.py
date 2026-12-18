@@ -9,15 +9,15 @@ def main() -> None:
     from huggingface_hub.utils import disable_progress_bars
     from transformers import AutoTokenizer, TextStreamer
 
-    from tinyserve.engine import generate_stream, validate_sampling
-    from tinyserve.model import (
+    from leanserve.engine import generate_stream, validate_sampling
+    from leanserve.model import (
         DEFAULT_CTX_SIZE,
         DTYPES,
         Qwen2,
         default_device,
         resolve_dtype,
     )
-    from tinyserve.weights import MODEL, model_dir
+    from leanserve.weights import MODEL, model_dir
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--temperature", type=float, default=0.0)
@@ -69,7 +69,7 @@ def main() -> None:
             prompt_text = "\001\033[32m\002>>>\001\033[0m\002 "
         name = path.resolve().name if args.model else MODEL.split("/")[-1]
         precision = next(key for key, value in DTYPES.items() if value == dtype)
-        print("tinyserve")
+        print("leanserve")
         print(f"{name} {device.upper()} {precision.upper()} {args.ctx_size} ctx\n")
 
     while True:

@@ -1,7 +1,7 @@
 [project]
-name = "tinyserve"
+name = "leanserve"
 version = "0.1.0"
-description = "Add your description here"
+description = "Lightweight PyTorch inference engine for small language models on a single consumer GPU"
 readme = "README.md"
 authors = [
     { name = "JoeyPatricio", email = "patricj4@wwu.edu" }
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-tinyserve = "tinyserve:main"
+leanserve = "leanserve:main"
 
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13.0"]

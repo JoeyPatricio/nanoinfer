@@ -1,104 +1,75 @@
-# tinyserve
+# leanserve
 
-tinyserve is a lightweight inference engine for small language models on a
-single consumer GPU. The goal is to make modern inference techniques easy
-to follow in code and measure on affordable hardware.
+leanserve is a PyTorch inference engine for small language models on a single
+consumer GPU. It runs Qwen2 models on CUDA or CPU and streams responses to
+the terminal.
 
-Run from the repository root with `uv` installed. The first run downloads
-the model from Hugging Face. Responses stream as the model generates them.
-Press `Ctrl+C` to stop a response and return to `>>>`. Use the up and down
-arrows to recall prompts from this session. Each prompt starts a new request.
-Type `exit` or press `Ctrl+D` to quit.
+## Quick start
 
-After each response, the terminal shows the generated token count (including
-EOS), decode speed, and time to first token (TTFT). Set `NO_COLOR=1` to disable
-colors. Piped output contains only the responses.
+Run from the repository root with `uv` installed.
 
 ```sh
-uv run tinyserve
+uv run leanserve
 ```
 
-To load a local Qwen2 checkpoint offline, pass the directory containing
+The first run downloads Qwen2.5-1.5B-Instruct from Hugging Face. Enter a
+prompt at `>>>`. Each prompt starts a new request. After each response,
+leanserve reports the token count, decode speed, and time to first token (TTFT).
+
+Press `Ctrl+C` to stop generation or `Ctrl+D` to quit. Piped output contains
+only the response text.
+
+## CLI options
+
+| Option | Default | Example |
+| --- | --- | --- |
+| Model | Qwen2.5-1.5B-Instruct | `--model ~/models/qwen` |
+| Device | CUDA when available, otherwise CPU | `--device cpu` |
+| Precision | Native BF16 or FP16 on CUDA, FP32 on CPU | `--dtype fp16` |
+| Context | 4,096 positions | `--ctx-size 8192` |
+| Sampling | Greedy decoding | `--temperature 0.7 --top-k 40` |
+
+For offline use, point `--model` to a local Qwen2 directory containing
 `config.json`, `generation_config.json`, `model.safetensors`, and the tokenizer files.
 
-```sh
-uv run tinyserve --model ~/models/qwen
-```
+<details>
+<summary>Generation limits and terminal controls</summary>
 
-The CLI defaults to CUDA when the installed PyTorch build supports the GPU.
-It uses native BF16 when available, FP16 on other supported CUDA GPUs, and
-FP32 on CPU. Use `--device cpu` to force CPU inference. Override precision
-with `--dtype fp16`, `--dtype bf16`, or `--dtype fp32`.
+The checkpoint's `max_position_embeddings` caps the context size. The CLI
+rejects prompts longer than the configured context and shortens the
+256-token response budget as needed.
 
-```sh
-uv run tinyserve --device cuda --dtype fp16
-```
+A positive temperature enables sampling. Set `--top-k` to limit sampling
+to the highest-scoring tokens or leave it at zero for the full vocabulary.
 
-Generation is greedy by default. Use a positive temperature to sample.
-`--top-k` limits sampling to the highest-scoring tokens. Leave it at zero
-to sample from the full vocabulary. The same flags work in `bench/benchmark.py`
-when benchmarking tinyserve.
+Use the arrow keys to recall prompts from the current session. Type `exit`
+to quit. Set `NO_COLOR=1` to disable colors. Token counts include EOS.
 
-```sh
-uv run tinyserve --temperature 0.7 --top-k 40
-```
+</details>
 
-Use `uv run tinyserve --ctx-size 8192` to change the default of 4096 positions.
-The checkpoint's `max_position_embeddings` sets the upper limit. The CLI
-rejects prompts that exceed the limit and shortens the 256-token response
-budget when needed.
-
-## Tests
-
-Run the CPU tests with a small, randomly initialized Qwen2 model. They
-require no GPU or checkpoint download.
-
-```sh
-uv run pytest -q tests/test_cpu.py
-```
-
-Run `uv run pytest` on a BF16 CUDA machine for the full suite, including
-Hugging Face comparisons and golden outputs. The full suite loads the
-1.5B checkpoint and can use more than 12 GB of RAM on CPU.
-
-## Benchmark
+## Benchmarks
 
 Qwen2.5-1.5B-Instruct on an NVIDIA RTX 3060 (12 GB), BF16, batch size 1.
 
 | Engine | Tokens/s | Relative throughput |
 | --- | ---: | ---: |
 | Hugging Face Transformers `generate()` | 37.6 | 1.00x |
-| tinyserve | 39.7 | 1.06x |
+| leanserve | 39.7 | 1.06x |
 
-After one warmup per engine, the benchmark averages generation rates across
-[20 prompts](tests/prompts.json) with 256 new tokens each. Timing includes
-prefill and decoding and excludes model loading and tokenization.
-
-Run from the repository root on a CUDA machine.
+Throughput includes prefill and decoding. Each engine ran one warmup,
+then generated 256 tokens for each of [20 prompts](tests/prompts.json).
+The table shows the mean generation rate, excluding model loading and tokenization.
 
 ```sh
 uv run python bench/baseline_hf.py
 ```
 
-### Prefill and decode
-
-Both CUDA benchmarks accept the same `--dtype` choices as the CLI.
-Regenerating golden outputs requires native BF16. To benchmark FP16, run
+<details>
+<summary>Prefill, decode, and peak GPU memory</summary>
 
 ```sh
-uv run python bench/benchmark.py --dtype fp16
+uv run python bench/benchmark.py
 ```
-
-The benchmark repeats the tokenized test prompts to build inputs of 32, 128,
-512, 1024, and 2048 tokens. Each request generates 256 tokens regardless of
-EOS. Each length gets one warmup and three measured runs. Model loading and
-tokenization are excluded.
-
-Pass `--ctx-size` to the benchmark for longer prompts. The prompt length plus
-the requested output length minus one must fit because the final output token
-never goes back into the model.
-
-Results on the RTX 3060 with Qwen2.5-1.5B-Instruct in BF16
 
 | Prompt tokens | TTFT (ms) | Prefill (tok/s) | Decode (tok/s) | TPOT (ms) | Peak VRAM (MiB) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -108,38 +79,35 @@ Results on the RTX 3060 with Qwen2.5-1.5B-Instruct in BF16
 | 1,024 | 155.22 | 6,609.6 | 40.19 | 24.88 | 3,292.1 |
 | 2,048 | 310.07 | 6,611.5 | 40.28 | 24.82 | 3,620.9 |
 
-Timings use the median of three runs. Time to first token (TTFT) includes
-cache allocation, the prompt forward pass (prefill), and token selection.
-Decode throughput and time per output token (TPOT) cover the remaining 255
-tokens. Peak VRAM is the highest allocation PyTorch recorded across runs,
-including model weights.
+The benchmark repeats tokenized prompts to reach each input length and
+generates 256 tokens even if the model emits EOS. Each length gets one
+warmup and three timed runs. Timings are medians and exclude model loading
+and tokenization.
 
-For a short FP32 CPU check without VRAM metrics, run
+- TTFT includes cache allocation, prefill, and first-token selection.
+- Decode speed and time per output token (TPOT) cover the remaining 255 tokens.
+- Peak VRAM is the highest PyTorch allocation across runs, including weights.
+
+Both CUDA benchmarks accept `--dtype`. Regenerating golden outputs requires
+native BF16. The prompt sweep also accepts `--temperature`, `--top-k`, and
+`--ctx-size`. The context must fit the prompt and all but the last output token.
+
+For a short FP32 CPU run without VRAM metrics, use
 
 ```sh
 uv run python bench/benchmark.py --device cpu --prompt-lengths 32 128 --new-tokens 4 --repeats 2
 ```
 
-### Profiling
+</details>
 
-Use one prompt length and a short generation to keep the trace small.
-
-```sh
-uv run python bench/benchmark.py --prompt-lengths 512 --new-tokens 5 --trace /tmp/tinyserve.json
-```
-
-The benchmark prints unprofiled timings first, then records a separate
-request with PyTorch Profiler. Open the trace in Perfetto to inspect the
-prompt forward pass and four cached decode steps. Profiling adds overhead,
-so use the printed timings for performance comparisons.
-
-### llama.cpp baseline
+<details>
+<summary>llama.cpp comparison</summary>
 
 On the same RTX 3060, llama.cpp build 12714 (`0ce7f213b`) decoded about
-twice as fast as tinyserve. Both runs used the same prompt token IDs,
-BF16 weights and KV cache, greedy decoding, and a 1.1 repetition penalty.
+twice as fast as leanserve. Both used identical prompt token IDs, BF16
+weights and KV cache, greedy decoding, and a 1.1 repetition penalty.
 
-| Prompt tokens | tinyserve TTFT (ms) | llama.cpp TTFT (ms) | tinyserve tok/s | llama.cpp tok/s |
+| Prompt tokens | leanserve TTFT (ms) | llama.cpp TTFT (ms) | leanserve tok/s | llama.cpp tok/s |
 | ---: | ---: | ---: | ---: | ---: |
 | 32 | 25.81 | 19.18 | 40.50 | 82.39 |
 | 128 | 26.35 | 25.54 | 40.35 | 82.07 |
@@ -147,16 +115,15 @@ BF16 weights and KV cache, greedy decoding, and a 1.1 repetition penalty.
 | 1,024 | 155.22 | 147.96 | 40.19 | 80.86 |
 | 2,048 | 310.07 | 300.43 | 40.28 | 78.87 |
 
-Use llama.cpp's `convert_hf_to_gguf.py` with `--outtype bf16` on the
-Qwen2.5-1.5B-Instruct checkpoint. Start a CUDA build of `llama-server`
-with the converted file.
+Convert Qwen2.5-1.5B-Instruct with llama.cpp's `convert_hf_to_gguf.py`
+and `--outtype bf16`. Start a CUDA build of `llama-server` with the converted file.
 
 ```sh
 llama-server -m model.gguf --host 127.0.0.1 --port 18764 -ngl 99 -np 1 \
   -c 4096 -b 2048 -ub 2048 -ctk bf16 -ctv bf16 -fa auto --no-cache-prompt -cram 0
 ```
 
-In a second terminal, run the same prompt sweep from the tinyserve root.
+In a second terminal, run the same prompt sweep from the leanserve root.
 
 ```sh
 uv run python bench/benchmark.py --llama-port 18764
@@ -165,5 +132,34 @@ uv run python bench/benchmark.py --llama-port 18764
 The client uses server timings, excluding HTTP overhead. The server's
 prompt timer includes first-token sampling, so the client reports it as
 TTFT and marks forward-only prefill and PyTorch memory metrics as `n/a`.
-Both engines generate 256 tokens. llama.cpp suppresses EOS while tinyserve
+Both engines generate 256 tokens. llama.cpp suppresses EOS while leanserve
 continues past it, so generated sequences can differ.
+
+</details>
+
+<details>
+<summary>Profiling with PyTorch and Perfetto</summary>
+
+```sh
+uv run python bench/benchmark.py --prompt-lengths 512 --new-tokens 5 --trace /tmp/leanserve.json
+```
+
+Open the trace in Perfetto to inspect prefill and four cached decode steps.
+Use the printed timings for comparisons. The profiler records a separate
+request after the timed runs.
+
+</details>
+
+## Tests
+
+The CPU tests use a randomly initialized Qwen2 model and require no checkpoint download.
+
+```sh
+uv run pytest -q tests/test_cpu.py
+```
+
+Run `uv run pytest` on a CUDA GPU with native BF16 support for the full suite,
+including Hugging Face comparisons and golden outputs. The suite loads the
+1.5B checkpoint and can use more than 12 GB of system RAM.
+
+See the [roadmap](ROADMAP.md) for planned work.

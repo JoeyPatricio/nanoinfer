@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
-from tinyserve.weights import load_config, load_generation_config, load_weights
+from leanserve.weights import load_config, load_generation_config, load_weights
 
 DEFAULT_CTX_SIZE = 4096
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16, "fp32": torch.float32}

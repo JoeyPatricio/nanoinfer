@@ -1,4 +1,4 @@
-# src/tinyserve/weights.py
+# src/leanserve/weights.py
 import json
 from functools import cache
 from pathlib import Path

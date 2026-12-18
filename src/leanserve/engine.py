@@ -4,7 +4,7 @@ from typing import Protocol
 
 import torch
 
-from tinyserve.model import KVCache
+from leanserve.model import KVCache
 
 
 class Model(Protocol):
