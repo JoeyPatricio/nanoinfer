@@ -1,5 +1,7 @@
 # nanoinfer
 
+![nanoinfer streaming a haiku about a GPU dreaming of snow](assets/nanoinfer.gif)
+
 [![PyPI version](https://img.shields.io/pypi/v/nanoinfer)](https://pypi.org/project/nanoinfer/)
 
 nanoinfer is a PyTorch inference engine for small language models on a single
