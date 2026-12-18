@@ -3,6 +3,8 @@ name = "nanoinfer"
 version = "0.1.0"
 description = "Lightweight PyTorch inference engine for small language models on a single consumer GPU"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "JoeyPatricio", email = "patricj4@wwu.edu" }
 ]
