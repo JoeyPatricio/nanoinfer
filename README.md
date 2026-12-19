@@ -128,7 +128,7 @@ and tokenization.
 - Decode speed and time per output token (TPOT) cover the remaining 255 tokens.
 - Peak VRAM is the highest PyTorch allocation across runs, including weights.
 
-Both CUDA benchmarks accept `--dtype`. Regenerating golden outputs requires
+All CUDA benchmarks accept `--dtype`. Regenerating golden outputs requires
 native BF16. The prompt sweep also accepts `--temperature`, `--top-k`, and
 `--ctx-size`. The context must fit the prompt and all but the last output token.
 
@@ -137,6 +137,34 @@ For a short FP32 CPU run without VRAM metrics, use
 ```sh
 uv run python bench/benchmark.py --device cpu --prompt-lengths 32 128 --new-tokens 4 --repeats 2
 ```
+
+</details>
+
+<details>
+<summary>Concurrent requests</summary>
+
+```sh
+uv run python bench/concurrency.py
+```
+
+| Clients | Tokens/s | TTFT p50 (ms) | TTFT p95 (ms) | Token gap p50 (ms) | Token gap p99 (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 37.4 | 50.2 | 138.4 | 26.3 | 28.7 |
+| 2 | 66.0 | 72.3 | 138.8 | 28.5 | 30.6 |
+| 4 | 120.7 | 72.4 | 149.1 | 28.9 | 56.7 |
+| 8 | 200.3 | 72.4 | 485.3 | 30.0 | 168.8 |
+| 16 | 200.8 | 4,532.6 | 6,268.5 | 29.9 | 168.5 |
+
+The benchmark drives the scheduler directly with eight slots and a 4,096-token
+context, so it excludes HTTP and tokenization. Each client sends its next
+request as soon as the last one finishes. The 36 requests mix prompts of 32 to
+1,024 tokens with outputs of 64 to 256 tokens and ignore EOS.
+
+- TTFT includes time spent waiting for a free slot. With 16 clients, half of
+  them are waiting.
+- Token gap is the time between consecutive tokens of one request. The p99
+  shows how long a new prompt's prefill stalls the requests already running.
+- Peak VRAM was 3,928 MiB, including 896 MiB reserved for the eight slots.
 
 </details>
 

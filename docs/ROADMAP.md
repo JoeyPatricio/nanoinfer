@@ -1,7 +1,3 @@
-## Serving and scheduling
-
-- Concurrent request benchmarks
-
 ## KV cache management
 
 - Paged KV cache allocation, reuse, and request isolation *
