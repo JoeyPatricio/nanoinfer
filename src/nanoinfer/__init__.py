@@ -20,6 +20,14 @@ def main() -> None:
     from nanoinfer.weights import MODEL, model_dir
 
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "command",
+        nargs="?",
+        choices=("serve",),
+        help="Serve an OpenAI-compatible API instead of the terminal chat",
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="API address")
+    parser.add_argument("--port", type=int, default=8000, help="API port")
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--top-k", type=int, default=0)
     parser.add_argument("--dtype", choices=DTYPES)
@@ -59,6 +67,19 @@ def main() -> None:
     except ValueError as exc:
         parser.error(str(exc))
 
+    name = path.resolve().name if args.model else MODEL.split("/")[-1]
+    if args.command == "serve":
+        from nanoinfer.server import Server
+
+        address = (args.host, args.port)
+        with Server(address, model, tok, name, args.temperature, args.top_k) as server:
+            print(f"Serving {name} at http://{args.host}:{args.port}/v1", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                print()
+        return
+
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
     color = interactive and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
     prompt_text = ">>> " if interactive else ""
@@ -67,7 +88,6 @@ def main() -> None:
 
         if color:
             prompt_text = "\001\033[32m\002>>>\001\033[0m\002 "
-        name = path.resolve().name if args.model else MODEL.split("/")[-1]
         precision = next(key for key, value in DTYPES.items() if value == dtype)
         print("nanoinfer")
         print(f"{name} {device.upper()} {precision.upper()} {args.ctx_size} ctx\n")

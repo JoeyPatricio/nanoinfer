@@ -1,6 +1,5 @@
 ## Serving and scheduling
 
-- OpenAI-compatible streaming API
 - Variable-length batching *
 - Continuous batching and request scheduling *
 - Concurrent request benchmarks

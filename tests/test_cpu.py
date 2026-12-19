@@ -1,11 +1,17 @@
 import json
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 import pytest
 import torch
 from safetensors.torch import save_file
+from tokenizers import Tokenizer, models, pre_tokenizers
+from transformers import PreTrainedTokenizerFast
 
 from nanoinfer import model
 from nanoinfer.engine import generate, generate_stream, sample
+from nanoinfer.server import Server
 
 
 def test_cuda_precision(monkeypatch):
@@ -197,3 +203,67 @@ def test_generation_limits(tiny_model):
         prefix = torch.cat([prefix, token], dim=1)
     out = generate(tiny_model, ids, 3, eos_token_id=-1)
     assert torch.equal(out, prefix[:, ids.shape[1] :])
+
+
+@pytest.fixture
+def chat(tiny_model):
+    words = Tokenizer(models.WordLevel({f"w{i}": i for i in range(32)}, unk_token="w0"))
+    words.pre_tokenizer = pre_tokenizers.Whitespace()
+    tok = PreTrainedTokenizerFast(tokenizer_object=words, eos_token="w31")
+    tok.chat_template = "{% for m in messages %}{{ m.content }} {% endfor %}"
+
+    with Server(("127.0.0.1", 0), tiny_model, tok, "tiny") as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+
+        def post(**params):
+            body = {
+                "model": "tiny",
+                "messages": [{"role": "user", "content": "w1 w2 w3"}],
+                **params,
+            }
+            url = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+            with urlopen(url, json.dumps(body).encode(), timeout=10) as response:
+                return response.read().decode()
+
+        yield post, tok
+        server.shutdown()
+
+
+def test_chat_completions(chat, tiny_model):
+    post, tok = chat
+    # The context holds five positions, so three prompt tokens leave room for three more.
+    expected = generate(tiny_model, torch.tensor([[1, 2, 3]]), 3, eos_token_id=31)
+    text = tok.decode(expected[0], skip_special_tokens=True)
+    usage = {"prompt_tokens": 3, "completion_tokens": 3, "total_tokens": 6}
+
+    result = json.loads(post(max_tokens=100, top_p=1, stop=None))
+    assert result["choices"][0]["message"] == {"role": "assistant", "content": text}
+    assert result["choices"][0]["finish_reason"] == "length"
+    assert result["usage"] == usage
+
+    *events, done, end = post(
+        stream=True, stream_options={"include_usage": True}
+    ).split("\n\n")
+    assert (done, end) == ("data: [DONE]", "")
+    *chunks, last = [json.loads(event.removeprefix("data: ")) for event in events]
+    deltas = [chunk["choices"][0]["delta"] for chunk in chunks]
+    assert "".join(delta.get("content", "") for delta in deltas) == text
+    assert chunks[-1]["choices"][0]["finish_reason"] == "length"
+    assert last["choices"] == [] and last["usage"] == usage
+
+
+@pytest.mark.parametrize(
+    "params, message",
+    [
+        ({"model": "other"}, "model must be"),
+        ({"stop": ["w4"]}, "Unsupported parameter"),
+        ({"messages": [{"role": "user", "content": "w1 " * 6}]}, "exceeding"),
+        ({"temperature": "hot"}, "must be a number"),
+    ],
+)
+def test_rejected_chat_request(chat, params, message):
+    post, _ = chat
+    with pytest.raises(HTTPError) as exc:
+        post(**params)
+    assert exc.value.code == 400
+    assert message in json.load(exc.value)["error"]["message"]

@@ -52,6 +52,40 @@ to quit. Set `NO_COLOR=1` to disable colors. Token counts include EOS.
 
 </details>
 
+## API server
+
+`nanoinfer serve` exposes the model through an OpenAI-compatible API.
+
+```sh
+nanoinfer serve --port 8000
+```
+
+```sh
+curl -N http://127.0.0.1:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "Qwen2.5-1.5B-Instruct", "stream": true,
+       "messages": [{"role": "user", "content": "Write a haiku about snow."}]}'
+```
+
+OpenAI clients can connect with the base URL `http://127.0.0.1:8000/v1` and
+any API key. The server has no authentication and listens on `127.0.0.1`
+unless `--host` is set. It processes one request at a time and queues the rest.
+
+<details>
+<summary>Supported endpoints and parameters</summary>
+
+- `GET /v1/models` returns the model name that requests must use.
+- `POST /v1/chat/completions` accepts `messages`, `stream`, `stream_options`,
+  `temperature`, `top_k`, `max_tokens`, and `max_completion_tokens`.
+
+Messages must contain text and use the `system`, `user`, or `assistant` role.
+The server rejects parameters that it does not support, such as `stop` and
+`tools`, with a 400 error. `--temperature` and `--top-k` set the defaults for
+requests that omit them. Without a token limit, a response can fill the
+remaining context.
+
+</details>
+
 ## Benchmarks
 
 Qwen2.5-1.5B-Instruct on an NVIDIA RTX 3060 (12 GB), BF16, batch size 1.
