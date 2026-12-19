@@ -204,4 +204,4 @@ Run `uv run pytest` on a CUDA GPU with native BF16 support for the full suite,
 including Hugging Face comparisons and golden outputs. The suite loads the
 1.5B checkpoint and can use more than 12 GB of system RAM.
 
-See the [roadmap](ROADMAP.md) for planned work.
+See the [roadmap](docs/ROADMAP.md) for planned work.
