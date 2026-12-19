@@ -11,6 +11,7 @@ from transformers import PreTrainedTokenizerFast
 
 from nanoinfer import model
 from nanoinfer.engine import generate, generate_stream, pad_left, sample
+from nanoinfer.scheduler import Request, Scheduler
 from nanoinfer.server import Server
 
 
@@ -219,6 +220,35 @@ def test_batched_prompts_match_single(tiny_model):
     assert torch.equal(out[1:], torch.cat(alone[1:]))
 
 
+def test_scheduler_matches_single(tiny_model):
+    prompts = [[7], [1, 2, 3], [4, 5]]
+    alone = [
+        generate(tiny_model, torch.tensor([p]), 3, eos_token_id=-1)[0].tolist()
+        for p in prompts
+    ]
+    # With two slots, the third request waits and then reuses a freed slot.
+    scheduler = Scheduler(tiny_model, eos_token_id=-1, max_batch=2)
+    requests = [Request(prompt, 3) for prompt in prompts]
+    for request in requests:
+        scheduler.submit(request)
+    scheduler.step()
+    assert scheduler.running == [requests[0], None]
+    while any(scheduler.running) or not scheduler.waiting.empty():
+        scheduler.step()
+    assert [list(request) for request in requests] == alone
+
+
+def test_cancelled_request_frees_slot(tiny_model):
+    scheduler = Scheduler(tiny_model, eos_token_id=-1, max_batch=1)
+    request = Request([1], 5)
+    scheduler.submit(request)
+    scheduler.step()
+    request.cancelled = True
+    scheduler.step()
+    assert scheduler.running == [None]
+    assert len(list(request)) == 3
+
+
 @pytest.fixture
 def chat(tiny_model):
     words = Tokenizer(models.WordLevel({f"w{i}": i for i in range(32)}, unk_token="w0"))
@@ -226,7 +256,9 @@ def chat(tiny_model):
     tok = PreTrainedTokenizerFast(tokenizer_object=words, eos_token="w31")
     tok.chat_template = "{% for m in messages %}{{ m.content }} {% endfor %}"
 
-    with Server(("127.0.0.1", 0), tiny_model, tok, "tiny") as server:
+    scheduler = Scheduler(tiny_model, tok.eos_token_id, max_batch=2)
+    Thread(target=scheduler.run, daemon=True).start()
+    with Server(("127.0.0.1", 0), scheduler, tok, "tiny") as server:
         Thread(target=server.serve_forever, daemon=True).start()
 
         def post(**params):

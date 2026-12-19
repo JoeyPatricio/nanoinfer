@@ -1,6 +1,5 @@
 ## Serving and scheduling
 
-- Continuous batching and request scheduling *
 - Concurrent request benchmarks
 
 ## KV cache management

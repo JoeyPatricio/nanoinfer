@@ -1,15 +1,15 @@
 import json
-from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from time import time
 from typing import Any
 from uuid import uuid4
 
+import torch
 from transformers import PreTrainedTokenizerBase, TextStreamer
 
-from nanoinfer.engine import generate_stream, validate_sampling
-from nanoinfer.model import Qwen2
+from nanoinfer.engine import validate_sampling
+from nanoinfer.scheduler import Request, Scheduler
 
 PARAMS = {
     "model",
@@ -102,25 +102,25 @@ class Server(ThreadingHTTPServer):
     def __init__(
         self,
         address: tuple[str, int],
-        model: Qwen2,
+        scheduler: Scheduler,
         tokenizer: PreTrainedTokenizerBase,
         model_name: str,
         temperature: float = 0.0,
         top_k: int = 0,
     ) -> None:
         super().__init__(address, Handler)
-        self.model = model
+        self.scheduler = scheduler
         self.tokenizer = tokenizer
         self.model_name = model_name
         self.temperature = temperature
         self.top_k = top_k
         self.created = int(time())
-        self.lock = Lock()  # The engine runs one request at a time.
+        self.lock = Lock()  # Fast tokenizers cannot encode from two threads at once.
 
 
 class Handler(BaseHTTPRequestHandler):
     server: Server
-    timeout = 30  # A stalled client must not hold the model lock.
+    timeout = 30  # Drop clients that stop reading.
 
     def send_json(self, status: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload).encode()
@@ -163,21 +163,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_failure(400, str(exc))
             return
         try:
-            with server.lock:
-                self.complete(request)
+            self.complete(request)
         except ConnectionError:
             self.log_message("Client disconnected")
 
     def complete(self, request: dict[str, Any]) -> None:
-        model, tok = self.server.model, self.server.tokenizer
-        ids = tok.apply_chat_template(
-            request["messages"],
-            add_generation_prompt=True,
-            return_tensors="pt",
-            return_dict=True,
-        )["input_ids"]
-        prompt_len = ids.shape[1]
-        ctx_size = model.cos.shape[0]
+        scheduler, tok = self.server.scheduler, self.server.tokenizer
+        with self.server.lock:
+            prompt = tok.apply_chat_template(
+                request["messages"], add_generation_prompt=True, return_dict=True
+            )["input_ids"]
+        prompt_len = len(prompt)
+        ctx_size = scheduler.ctx_size
         if prompt_len > ctx_size:
             self.send_failure(
                 400, f"Prompt has {prompt_len} tokens, exceeding the {ctx_size} context"
@@ -204,22 +201,23 @@ class Handler(BaseHTTPRequestHandler):
             send_delta({"role": "assistant", "content": ""})
 
         buffer = TextBuffer(tok, skip_special_tokens=True)
-        tokens = generate_stream(
-            model,
-            ids.to(model.cos.device),
+        job = Request(
+            prompt,
             max_new_tokens=min(request["max_tokens"] or budget, budget),
-            eos_token_id=tok.eos_token_id,
             temperature=request["temperature"],
             top_k=request["top_k"],
         )
-        with closing(tokens):
-            for count, token in enumerate(tokens, 1):
-                buffer.put(token.cpu())
+        scheduler.submit(job)
+        try:
+            for count, token in enumerate(job, 1):
+                buffer.put(torch.tensor([token]))
                 if stream and (text := buffer.take()):
                     send_delta({"content": text})
+        finally:
+            job.cancelled = True  # Frees the slot if the client left early.
         buffer.end()
         text = buffer.take()
-        finish_reason = "stop" if token.item() == tok.eos_token_id else "length"
+        finish_reason = "stop" if token == tok.eos_token_id else "length"
         usage = {
             "prompt_tokens": prompt_len,
             "completion_tokens": count,

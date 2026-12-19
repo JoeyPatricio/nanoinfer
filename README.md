@@ -69,7 +69,8 @@ curl -N http://127.0.0.1:8000/v1/chat/completions \
 
 OpenAI clients can connect with the base URL `http://127.0.0.1:8000/v1` and
 any API key. The server has no authentication and listens on `127.0.0.1`
-unless `--host` is set. It processes one request at a time and queues the rest.
+unless `--host` is set. It runs up to eight requests at once and queues the rest.
+Change the limit with `--max-batch`. Each slot reserves memory for the full context.
 
 <details>
 <summary>Supported endpoints and parameters</summary>

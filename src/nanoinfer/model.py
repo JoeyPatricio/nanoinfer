@@ -94,15 +94,60 @@ def apply_rope(
 
 class KVCache:
     def __init__(
-        self, model: "Qwen2", max_seq_len: int, pad: torch.Tensor | None = None
+        self, k: torch.Tensor, v: torch.Tensor, pad: torch.Tensor | None = None
     ) -> None:
-        batch = 1 if pad is None else pad.shape[0]
-        shape = (model.n_layers, batch, model.n_kv, max_seq_len, model.head_dim)
-        weight = model.w["model.embed_tokens.weight"]
-        self.k = weight.new_empty(shape)
-        self.v = weight.new_empty(shape)
-        self.length = 0
+        self.k = k  # (layers, B, n_kv, capacity, head_dim)
+        self.v = v
         self.pad = pad  # Left padding per row: (B,)
+        self.start = self.length = 0
+
+    def prepare(self, T: int) -> tuple[torch.Tensor, torch.Tensor | None]:
+        if self.length and T != 1:
+            raise ValueError("Cached decoding expects one token after prefill")
+        if self.length + T > self.k.shape[3]:
+            raise ValueError("KV cache capacity exceeded")
+        self.start, self.length = self.length, self.length + T
+        positions = torch.arange(self.start, self.length, device=self.k.device)
+        if self.pad is None:
+            return positions, None
+        mask = padding_mask(self.pad, self.start, T)
+        return (positions - self.pad[:, None]).clamp(min=0), mask
+
+    def update(
+        self, i: int, k: torch.Tensor, v: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        self.k[i, :, :, self.start : self.length] = k
+        self.v[i, :, :, self.start : self.length] = v
+        return self.k[i, :, :, : self.length], self.v[i, :, :, : self.length]
+
+
+class SlotCache:
+    """One row per running request. Each row has its own length."""
+
+    def __init__(self, k: torch.Tensor, v: torch.Tensor) -> None:
+        self.k = k
+        self.v = v
+        self.lengths = torch.zeros(k.shape[1], dtype=torch.long, device=k.device)
+
+    def slot(self, i: int) -> KVCache:
+        return KVCache(self.k[:, i : i + 1], self.v[:, i : i + 1])
+
+    def prepare(self, T: int) -> tuple[torch.Tensor, torch.Tensor | None]:
+        self.rows = torch.arange(len(self.lengths), device=self.k.device)
+        self.end = int(self.lengths.max()) + 1
+        positions = self.lengths[:, None]
+        if len(self.lengths) == 1:
+            return positions, None
+        cols = torch.arange(self.end, device=self.k.device)
+        return positions, (cols <= positions)[:, None, None]  # (B, 1, 1, end)
+
+    def update(
+        self, i: int, k: torch.Tensor, v: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        self.k[i, self.rows, :, self.lengths] = k[:, :, 0]
+        self.v[i, self.rows, :, self.lengths] = v[:, :, 0]
+        B = len(self.lengths)
+        return self.k[i, :B, :, : self.end], self.v[i, :B, :, : self.end]
 
 
 class Qwen2:
@@ -135,7 +180,16 @@ class Qwen2:
     def make_cache(self, max_seq_len: int, pad: torch.Tensor | None = None) -> KVCache:
         if max_seq_len > self.cos.shape[0]:
             raise ValueError(f"Requested sequence exceeds {self.cos.shape[0]} positions")
-        return KVCache(self, max_seq_len, pad)
+        batch = 1 if pad is None else pad.shape[0]
+        return KVCache(*self.allocate(batch, max_seq_len), pad)
+
+    def make_slots(self, slots: int) -> SlotCache:
+        return SlotCache(*self.allocate(slots, self.cos.shape[0]))
+
+    def allocate(self, batch: int, length: int) -> tuple[torch.Tensor, torch.Tensor]:
+        shape = (self.n_layers, batch, self.n_kv, length, self.head_dim)
+        weight = self.w["model.embed_tokens.weight"]
+        return weight.new_empty(shape), weight.new_empty(shape)
 
     def p(self, i: int, name: str) -> torch.Tensor:
         return self.w[f"model.layers.{i}.{name}"]
@@ -145,7 +199,7 @@ class Qwen2:
         x: torch.Tensor,
         i: int,
         positions: torch.Tensor,
-        cache: KVCache | None = None,
+        cache: KVCache | SlotCache | None = None,
         mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         query = F.linear(
@@ -166,12 +220,7 @@ class Qwen2:
         k = apply_rope(k, self.cos, self.sin, positions)
 
         if cache is not None:
-            start = cache.length
-            end = start + T
-            cache.k[i, :, :, start:end, :] = k
-            cache.v[i, :, :, start:end, :] = v
-            k = cache.k[i, :, :, :end, :]
-            v = cache.v[i, :, :, :end, :]
+            k, v = cache.update(i, k, v)
 
         o = F.scaled_dot_product_attention(
             q, k, v, attn_mask=mask, is_causal=mask is None and T > 1, enable_gqa=True
@@ -189,7 +238,7 @@ class Qwen2:
         x: torch.Tensor,
         i: int,
         positions: torch.Tensor,
-        cache: KVCache | None = None,
+        cache: KVCache | SlotCache | None = None,
         mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         # attention block
@@ -203,30 +252,19 @@ class Qwen2:
     def forward(
         self,
         ids: torch.Tensor,
-        positions: torch.Tensor | None = None,
         *,
-        cache: KVCache | None = None,
+        cache: KVCache | SlotCache | None = None,
         last_token_only: bool = False,
     ) -> torch.Tensor:
         T = ids.shape[1]
-        start = cache.length if cache is not None else 0
-        if cache is not None:
-            if start and T != 1:
-                raise ValueError("Cached decoding expects one token after prefill")
-            if start + T > cache.k.shape[3]:
-                raise ValueError("KV cache capacity exceeded")
-        if positions is None:
-            positions = torch.arange(start, start + T, device=ids.device)
-        mask = None
-        if cache is not None and cache.pad is not None:
-            mask = padding_mask(cache.pad, start, T)
-            positions = (positions - cache.pad[:, None]).clamp(min=0)
+        if cache is None:
+            positions, mask = torch.arange(T, device=ids.device), None
+        else:
+            positions, mask = cache.prepare(T)
 
         x = self.w["model.embed_tokens.weight"][ids]  # (B, T, 1536)
         for i in range(self.n_layers):
             x = self.layer(x, i, positions, cache, mask)  # (B, T, 1536)
-        if cache is not None:
-            cache.length += T
         if last_token_only:
             x = x[:, -1:, :]
         x = rms_norm(x, self.w["model.norm.weight"], self.eps)

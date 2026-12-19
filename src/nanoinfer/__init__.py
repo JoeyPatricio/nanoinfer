@@ -28,6 +28,12 @@ def main() -> None:
     )
     parser.add_argument("--host", default="127.0.0.1", help="API address")
     parser.add_argument("--port", type=int, default=8000, help="API port")
+    parser.add_argument(
+        "--max-batch",
+        type=int,
+        default=8,
+        help="Requests the API runs at once (default: %(default)s)",
+    )
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--top-k", type=int, default=0)
     parser.add_argument("--dtype", choices=DTYPES)
@@ -69,13 +75,20 @@ def main() -> None:
 
     name = path.resolve().name if args.model else MODEL.split("/")[-1]
     if args.command == "serve":
+        from threading import Thread
+
+        from nanoinfer.scheduler import Scheduler
         from nanoinfer.server import Server
 
+        if args.max_batch < 1:
+            parser.error("--max-batch must be at least 1")
+        scheduler = Scheduler(model, tok.eos_token_id, args.max_batch)
         address = (args.host, args.port)
-        with Server(address, model, tok, name, args.temperature, args.top_k) as server:
+        with Server(address, scheduler, tok, name, args.temperature, args.top_k) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
             print(f"Serving {name} at http://{args.host}:{args.port}/v1", flush=True)
             try:
-                server.serve_forever()
+                scheduler.run()
             except KeyboardInterrupt:
                 print()
         return
