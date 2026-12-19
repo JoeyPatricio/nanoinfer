@@ -22,8 +22,8 @@ class TimedModel:
         self.repetition_penalty = model.repetition_penalty
         self.first_token = None
 
-    def make_cache(self, max_seq_len):
-        return self.model.make_cache(max_seq_len)
+    def make_cache(self, max_seq_len, pad=None):
+        return self.model.make_cache(max_seq_len, pad)
 
     def forward(self, ids, *, cache=None, last_token_only=False):
         if cache.length == 0:

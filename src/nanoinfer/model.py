@@ -75,22 +75,34 @@ def rotate_half(x: torch.Tensor) -> torch.Tensor:
     return torch.cat([-x2, x1], dim=-1)
 
 
+def padding_mask(pad: torch.Tensor, start: int, T: int) -> torch.Tensor:
+    cols = torch.arange(start + T, device=pad.device)
+    rows = cols[start:, None]
+    real = cols >= pad[:, None, None]
+    # Padding attends to itself because a fully masked row can softmax to NaN.
+    return ((cols <= rows) & real | (cols == rows))[:, None]  # (B, 1, T, start + T)
+
+
 def apply_rope(
     x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, positions: torch.Tensor
 ) -> torch.Tensor:
-    # x: (B, H, T, 128); positions: (T,)
-    c = cos[positions].to(x.dtype)  # (T, 128), broadcasts over B and H
-    s = sin[positions].to(x.dtype)
+    # x: (B, H, T, 128); positions: (T,) or (B, T)
+    c = cos[positions].unsqueeze(-3).to(x.dtype)  # (1 or B, 1, T, 128)
+    s = sin[positions].unsqueeze(-3).to(x.dtype)
     return x * c + rotate_half(x) * s
 
 
 class KVCache:
-    def __init__(self, model: "Qwen2", max_seq_len: int) -> None:
-        shape = (model.n_layers, 1, model.n_kv, max_seq_len, model.head_dim)
+    def __init__(
+        self, model: "Qwen2", max_seq_len: int, pad: torch.Tensor | None = None
+    ) -> None:
+        batch = 1 if pad is None else pad.shape[0]
+        shape = (model.n_layers, batch, model.n_kv, max_seq_len, model.head_dim)
         weight = model.w["model.embed_tokens.weight"]
         self.k = weight.new_empty(shape)
         self.v = weight.new_empty(shape)
         self.length = 0
+        self.pad = pad  # Left padding per row: (B,)
 
 
 class Qwen2:
@@ -120,10 +132,10 @@ class Qwen2:
         self.eps = c["rms_norm_eps"]
         self.cos, self.sin = rope_cache(self.head_dim, c["rope_theta"], ctx_size, device)
 
-    def make_cache(self, max_seq_len: int) -> KVCache:
+    def make_cache(self, max_seq_len: int, pad: torch.Tensor | None = None) -> KVCache:
         if max_seq_len > self.cos.shape[0]:
             raise ValueError(f"Requested sequence exceeds {self.cos.shape[0]} positions")
-        return KVCache(self, max_seq_len)
+        return KVCache(self, max_seq_len, pad)
 
     def p(self, i: int, name: str) -> torch.Tensor:
         return self.w[f"model.layers.{i}.{name}"]
@@ -134,6 +146,7 @@ class Qwen2:
         i: int,
         positions: torch.Tensor,
         cache: KVCache | None = None,
+        mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         query = F.linear(
             x, self.p(i, "self_attn.q_proj.weight"), self.p(i, "self_attn.q_proj.bias")
@@ -160,7 +173,9 @@ class Qwen2:
             k = cache.k[i, :, :, :end, :]
             v = cache.v[i, :, :, :end, :]
 
-        o = F.scaled_dot_product_attention(q, k, v, is_causal=T > 1, enable_gqa=True)
+        o = F.scaled_dot_product_attention(
+            q, k, v, attn_mask=mask, is_causal=mask is None and T > 1, enable_gqa=True
+        )
         o = o.transpose(1, 2).reshape(B, T, self.n_heads * self.head_dim)
         return F.linear(o, self.p(i, "self_attn.o_proj.weight"))
 
@@ -175,10 +190,11 @@ class Qwen2:
         i: int,
         positions: torch.Tensor,
         cache: KVCache | None = None,
+        mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         # attention block
         a = rms_norm(x, self.p(i, "input_layernorm.weight"), self.eps)
-        h = x + self.attention(a, i, positions, cache)
+        h = x + self.attention(a, i, positions, cache, mask)
 
         # MLP block
         m = rms_norm(h, self.p(i, "post_attention_layernorm.weight"), self.eps)
@@ -201,10 +217,14 @@ class Qwen2:
                 raise ValueError("KV cache capacity exceeded")
         if positions is None:
             positions = torch.arange(start, start + T, device=ids.device)
+        mask = None
+        if cache is not None and cache.pad is not None:
+            mask = padding_mask(cache.pad, start, T)
+            positions = (positions - cache.pad[:, None]).clamp(min=0)
 
         x = self.w["model.embed_tokens.weight"][ids]  # (B, T, 1536)
         for i in range(self.n_layers):
-            x = self.layer(x, i, positions, cache)  # (B, T, 1536)
+            x = self.layer(x, i, positions, cache, mask)  # (B, T, 1536)
         if cache is not None:
             cache.length += T
         if last_token_only:

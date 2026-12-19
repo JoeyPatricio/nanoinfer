@@ -10,7 +10,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
 
 from nanoinfer import model
-from nanoinfer.engine import generate, generate_stream, sample
+from nanoinfer.engine import generate, generate_stream, pad_left, sample
 from nanoinfer.server import Server
 
 
@@ -62,7 +62,7 @@ def test_top_k_sampling(monkeypatch):
 class CountingModel:
     repetition_penalty = 1.0
 
-    def make_cache(self, max_seq_len):
+    def make_cache(self, max_seq_len, pad=None):
         return None
 
     def forward(self, ids, *, cache=None, last_token_only=False):
@@ -203,6 +203,20 @@ def test_generation_limits(tiny_model):
         prefix = torch.cat([prefix, token], dim=1)
     out = generate(tiny_model, ids, 3, eos_token_id=-1)
     assert torch.equal(out, prefix[:, ids.shape[1] :])
+
+
+def test_batched_prompts_match_single(tiny_model):
+    prompts = [torch.tensor([7]), torch.tensor([1, 2, 3]), torch.tensor([4, 5])]
+    alone = [generate(tiny_model, p[None], 3, eos_token_id=-1) for p in prompts]
+    ids, pad = pad_left(prompts)
+    out = generate(tiny_model, ids, 3, eos_token_id=-1, pad=pad)
+    assert torch.equal(out, torch.cat(alone))
+
+    eos = alone[0][0, 1].item()  # The first row finishes a step before the others.
+    assert not any((row == eos).any() for row in alone[1:])
+    out = generate(tiny_model, ids, 3, eos_token_id=eos, pad=pad)
+    assert out[0].tolist() == [alone[0][0, 0].item(), eos, eos]
+    assert torch.equal(out[1:], torch.cat(alone[1:]))
 
 
 @pytest.fixture

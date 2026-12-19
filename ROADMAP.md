@@ -1,6 +1,5 @@
 ## Serving and scheduling
 
-- Variable-length batching *
 - Continuous batching and request scheduling *
 - Concurrent request benchmarks
 
