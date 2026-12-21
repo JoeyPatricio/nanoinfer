@@ -1,6 +1,6 @@
 [project]
 name = "nanoinfer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lightweight PyTorch inference engine for small language models on a single consumer GPU"
 readme = "README.md"
 license = "MIT"
