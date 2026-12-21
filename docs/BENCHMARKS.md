@@ -1,7 +1,8 @@
 # Reproducing the benchmarks
 
 The [README](../README.md#benchmarks) tables come from the commands below, run on
-2026-12-21 with this setup.
+2026-12-21. The GTX 1060 results use the [Pascal setup](#pascal-gpus) and the rest use
+this one.
 
 | Component | Version |
 | --- | --- |
@@ -45,6 +46,26 @@ uv run python bench/soak.py
 
 GPUs without native BF16 default to FP16. Pass `--dtype` to choose a precision
 and compare results only at the same one.
+
+## Pascal GPUs
+
+Current PyTorch builds for CUDA 13 leave out GTX 10-series GPUs, so nanoinfer falls
+back to the CPU on them. PyTorch 2.14.1 for CUDA 12.6 still supports these cards.
+Install it in a separate environment from the nanoinfer root.
+
+```sh
+uv venv --python 3.12 .cache/pascal
+uv pip install --python .cache/pascal/bin/python -e . "torch==2.14.1+cu126" \
+  --index https://download.pytorch.org/whl/cu126
+.cache/pascal/bin/python bench/benchmark.py
+.cache/pascal/bin/python bench/concurrency.py --concurrency 1 8
+```
+
+These cards lack native BF16, so nanoinfer uses FP16. It runs attention in FP32
+because PyTorch's fused FP16 attention is about 20 times slower on Pascal.
+
+The Hugging Face tests and `bench/quality.py` load two models and need more than
+6 GB of VRAM.
 
 ## llama.cpp
 

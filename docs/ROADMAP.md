@@ -1,7 +1,3 @@
-## First release
-
-- Benchmarks on GPUs with 4 to 6 GB of VRAM
-
 ## Decode and kernel optimization
 
 - CUDA graphs for decoding *

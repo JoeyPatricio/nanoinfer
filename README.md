@@ -229,6 +229,30 @@ has grown by more than 1 MiB once the load drains.
 </details>
 
 <details>
+<summary>GTX 1060 with 6 GB of VRAM</summary>
+
+These runs used a laptop GTX 1060 Max-Q in FP16 with PyTorch 2.14.1+cu126. The
+[benchmark guide](docs/BENCHMARKS.md#pascal-gpus) covers the install for GTX 10-series GPUs.
+
+| Prompt tokens | TTFT (ms) | Prefill (tok/s) | Decode (tok/s) | TPOT (ms) | Peak VRAM (MiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 58.69 | 549.6 | 33.11 | 30.20 | 2,967.9 |
+| 128 | 148.08 | 867.2 | 32.40 | 30.87 | 2,978.6 |
+| 512 | 559.72 | 915.7 | 30.13 | 33.19 | 3,020.9 |
+| 1,024 | 1,257.34 | 814.9 | 27.63 | 36.19 | 3,075.9 |
+| 2,048 | 2,649.32 | 773.3 | 23.62 | 42.33 | 3,189.5 |
+
+| Clients | Tokens/s | TTFT p50 (ms) | TTFT p95 (ms) | Token gap p50 (ms) | Token gap p99 (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 27.0 | 358.0 | 1,174.7 | 33.7 | 42.4 |
+| 8 | 41.5 | 714.6 | 3,272.8 | 149.7 | 450.9 |
+
+The default cache for eight full contexts fits, with peak VRAM of 3,884 MiB.
+`nvidia-smi` showed at most 4,189 MiB in use on the whole GPU.
+
+</details>
+
+<details>
 <summary>Memory limits of 4 and 6 GiB</summary>
 
 `--vram-gib` caps PyTorch's memory at what a smaller GPU would leave it after the
