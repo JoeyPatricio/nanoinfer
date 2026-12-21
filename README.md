@@ -104,8 +104,8 @@ Qwen2.5-1.5B-Instruct on an NVIDIA RTX 3060 (12 GB), BF16, batch size 1.
 
 | Engine | Tokens/s | Relative throughput |
 | --- | ---: | ---: |
-| Hugging Face Transformers `generate()` | 37.6 | 1.00x |
-| nanoinfer | 39.7 | 1.06x |
+| Hugging Face Transformers `generate()` | 38.8 | 1.00x |
+| nanoinfer | 39.6 | 1.02x |
 
 Throughput includes prefill and decoding. Each engine ran one warmup,
 then generated 256 tokens for each of [20 prompts](tests/prompts.json).
@@ -114,6 +114,8 @@ The table shows the mean generation rate, excluding model loading and tokenizati
 ```sh
 uv run python bench/baseline_hf.py
 ```
+
+See the [benchmark guide](docs/BENCHMARKS.md) for exact versions and setup.
 
 <details>
 <summary>Prefill, decode, and peak GPU memory</summary>
@@ -124,11 +126,11 @@ uv run python bench/benchmark.py
 
 | Prompt tokens | TTFT (ms) | Prefill (tok/s) | Decode (tok/s) | TPOT (ms) | Peak VRAM (MiB) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 32 | 25.81 | 1,252.3 | 40.50 | 24.69 | 2,974.8 |
-| 128 | 26.35 | 4,904.7 | 40.35 | 24.78 | 3,006.3 |
-| 512 | 79.95 | 6,425.1 | 40.11 | 24.93 | 3,128.5 |
-| 1,024 | 155.22 | 6,609.6 | 40.19 | 24.88 | 3,292.1 |
-| 2,048 | 310.07 | 6,611.5 | 40.28 | 24.82 | 3,620.9 |
+| 32 | 26.34 | 1,233.6 | 39.91 | 25.06 | 2,967.4 |
+| 128 | 25.94 | 5,007.3 | 39.66 | 25.22 | 2,977.1 |
+| 512 | 72.38 | 7,114.1 | 39.64 | 25.23 | 3,015.5 |
+| 1,024 | 138.51 | 7,417.1 | 39.82 | 25.11 | 3,066.8 |
+| 2,048 | 275.30 | 7,453.9 | 39.69 | 25.20 | 3,181.3 |
 
 The benchmark repeats tokenized prompts to reach each input length and
 generates 256 tokens even if the model emits EOS. Each length gets one
@@ -181,11 +183,11 @@ uv run python bench/concurrency.py
 
 | Clients | Tokens/s | TTFT p50 (ms) | TTFT p95 (ms) | Token gap p50 (ms) | Token gap p99 (ms) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 37.4 | 50.2 | 138.4 | 26.3 | 28.7 |
-| 2 | 66.0 | 72.3 | 138.8 | 28.5 | 30.6 |
-| 4 | 120.7 | 72.4 | 149.1 | 28.9 | 56.7 |
-| 8 | 200.3 | 72.4 | 485.3 | 30.0 | 168.8 |
-| 16 | 200.8 | 4,532.6 | 6,268.5 | 29.9 | 168.5 |
+| 1 | 34.5 | 57.0 | 173.8 | 28.6 | 30.9 |
+| 2 | 61.1 | 99.9 | 259.6 | 30.5 | 66.0 |
+| 4 | 112.4 | 114.9 | 338.5 | 30.6 | 73.7 |
+| 8 | 189.4 | 115.7 | 682.6 | 31.2 | 76.2 |
+| 16 | 189.4 | 4,961.9 | 6,611.8 | 31.2 | 76.3 |
 
 The benchmark drives the scheduler directly with eight slots and a 4,096-token
 context, so it excludes HTTP and tokenization. Each client sends its next
@@ -196,7 +198,7 @@ request as soon as the last one finishes. The 36 requests mix prompts of 32 to
   them are waiting.
 - Token gap is the time between consecutive tokens of one request. The p99
   shows how long a new prompt's prefill stalls the requests already running.
-- Peak VRAM was 3,928 MiB, including 896 MiB reserved for the eight slots.
+- Peak VRAM was 3,871 MiB, including 896 MiB reserved for the eight slots.
 
 </details>
 
@@ -257,25 +259,14 @@ weights and KV cache, greedy decoding, and a 1.1 repetition penalty.
 
 | Prompt tokens | nanoinfer TTFT (ms) | llama.cpp TTFT (ms) | nanoinfer tok/s | llama.cpp tok/s |
 | ---: | ---: | ---: | ---: | ---: |
-| 32 | 25.81 | 19.18 | 40.50 | 82.39 |
-| 128 | 26.35 | 25.54 | 40.35 | 82.07 |
-| 512 | 79.95 | 78.49 | 40.11 | 81.62 |
-| 1,024 | 155.22 | 147.96 | 40.19 | 80.86 |
-| 2,048 | 310.07 | 300.43 | 40.28 | 78.87 |
+| 32 | 26.34 | 19.09 | 39.91 | 82.08 |
+| 128 | 25.94 | 25.44 | 39.66 | 81.86 |
+| 512 | 72.38 | 78.39 | 39.64 | 81.27 |
+| 1,024 | 138.51 | 149.73 | 39.82 | 80.56 |
+| 2,048 | 275.30 | 303.26 | 39.69 | 78.78 |
 
-Convert Qwen2.5-1.5B-Instruct with llama.cpp's `convert_hf_to_gguf.py`
-and `--outtype bf16`. Start a CUDA build of `llama-server` with the converted file.
-
-```sh
-llama-server -m model.gguf --host 127.0.0.1 --port 18764 -ngl 99 -np 1 \
-  -c 4096 -b 2048 -ub 2048 -ctk bf16 -ctv bf16 -fa auto --no-cache-prompt -cram 0
-```
-
-In a second terminal, run the same prompt sweep from the nanoinfer root.
-
-```sh
-uv run python bench/benchmark.py --llama-port 18764
-```
+The [benchmark guide](docs/BENCHMARKS.md#llamacpp) covers the build, model
+conversion, and commands.
 
 The client uses server timings, excluding HTTP overhead. The server's
 prompt timer includes first-token sampling, so the client reports it as

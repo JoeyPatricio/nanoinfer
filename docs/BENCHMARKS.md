@@ -1,0 +1,77 @@
+# Reproducing the benchmarks
+
+The [README](../README.md#benchmarks) tables come from the commands below, run on
+2026-12-21 with this setup.
+
+| Component | Version |
+| --- | --- |
+| GPU | NVIDIA GeForce RTX 3060 (12 GB), driver 620.85.02 |
+| CPU | AMD Ryzen 5 2600, 16 GB of RAM |
+| OS | Arch Linux, kernel 7.3.8 |
+| PyTorch | 2.15.0+cu132 |
+| Transformers | 5.27.1 |
+| Model | Qwen2.5-1.5B-Instruct, revision `989aa7980e4cf806f80c7fef2b1adb7bc71aa306` |
+| llama.cpp | build 12714 (`0ce7f213b`), CUDA 13.5 |
+
+## Setup
+
+Install [uv](https://docs.astral.sh/uv/) and an NVIDIA driver that supports CUDA 13.2.
+`uv sync --frozen` installs the locked PyTorch and Transformers versions.
+
+```sh
+git clone https://github.com/JoeyPatricio/nanoinfer.git
+cd nanoinfer
+uv sync --frozen
+uv run pytest
+```
+
+The tests download the model on first use. Check that its revision matches the table.
+
+```sh
+ls ~/.cache/huggingface/hub/models--Qwen--Qwen2.5-1.5B-Instruct/snapshots
+```
+
+## nanoinfer and Hugging Face
+
+Close other programs that use the GPU and run one benchmark at a time.
+
+```sh
+uv run python bench/baseline_hf.py
+uv run python bench/benchmark.py
+uv run python bench/concurrency.py
+uv run python bench/quality.py
+uv run python bench/soak.py
+```
+
+GPUs without native BF16 default to FP16. Pass `--dtype` to choose a precision
+and compare results only at the same one.
+
+## llama.cpp
+
+Build the same commit with CUDA and convert the checkpoint to BF16. Run these
+commands from the nanoinfer root.
+
+```sh
+git clone https://github.com/ggml-org/llama.cpp.git ../llama.cpp
+git -C ../llama.cpp checkout 0ce7f213b
+cmake -S ../llama.cpp -B ../llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON
+cmake --build ../llama.cpp/build -j --target llama-server
+PYTHONPATH=../llama.cpp/gguf-py uv run --with sentencepiece \
+  python ../llama.cpp/convert_hf_to_gguf.py \
+  ~/.cache/huggingface/hub/models--Qwen--Qwen2.5-1.5B-Instruct/snapshots/989aa7980e4cf806f80c7fef2b1adb7bc71aa306 \
+  --outtype bf16 --outfile ../qwen2.5-1.5b-bf16.gguf
+```
+
+Start the server.
+
+```sh
+../llama.cpp/build/bin/llama-server -m ../qwen2.5-1.5b-bf16.gguf \
+  --host 127.0.0.1 --port 18764 -ngl 99 -np 1 \
+  -c 4096 -b 2048 -ub 2048 -ctk bf16 -ctv bf16 -fa auto --no-cache-prompt -cram 0
+```
+
+In a second terminal, run the same prompt sweep.
+
+```sh
+uv run python bench/benchmark.py --llama-port 18764
+```
