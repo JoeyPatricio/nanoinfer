@@ -201,6 +201,32 @@ request as soon as the last one finishes. The 36 requests mix prompts of 32 to
 </details>
 
 <details>
+<summary>Sustained load and memory</summary>
+
+```sh
+uv run python bench/soak.py
+```
+
+| Seconds | Requests finished | Tokens/s | Peak VRAM (MiB) | Host memory (MiB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 36 | 177.8 | 3,086.8 | 1,448.5 |
+| 90 | 121 | 192.4 | 3,086.8 | 1,449.7 |
+| 150 | 199 | 208.5 | 3,086.8 | 1,449.7 |
+| 210 | 275 | 174.3 | 3,086.8 | 1,450.5 |
+| 270 | 345 | 202.5 | 3,086.8 | 1,450.6 |
+
+Sixteen clients share eight slots and 256 cache pages for five minutes. The pool is
+too small to keep every slot busy, so requests wait for pages and evict cached
+prompts. Half of the prompts longer than 256 tokens share a prefix, and one in ten
+clients disconnects partway. Throughput varies with the random mix of requests in
+each 30-second interval.
+
+The benchmark fails if a finished request still holds pages or if allocated VRAM
+has grown by more than 1 MiB once the load drains.
+
+</details>
+
+<details>
 <summary>llama.cpp comparison</summary>
 
 On the same RTX 3060, llama.cpp build 12714 (`0ce7f213b`) decoded about
