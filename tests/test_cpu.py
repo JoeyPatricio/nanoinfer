@@ -134,8 +134,10 @@ def tiny_model(tmp_path):
     return model.Qwen2(dtype=torch.float32, device="cpu", model_path=tmp_path, ctx_size=5)
 
 
-def test_fp16_decode(tiny_model, tmp_path):
+@pytest.mark.parametrize("fp32_attention", [False, True])
+def test_fp16_decode(tiny_model, tmp_path, fp32_attention):
     half = model.Qwen2(device="cpu", dtype=torch.float16, model_path=tmp_path, ctx_size=5)
+    half.fp32_attention = fp32_attention
     ids = torch.tensor([[3, 1, 4]])
     cache = half.make_cache(3)
     assert all(w.dtype == torch.float16 for w in half.w.values())

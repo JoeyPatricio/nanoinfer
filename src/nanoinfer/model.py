@@ -226,6 +226,12 @@ class Qwen2:
             )
         if dtype is None:
             dtype = resolve_dtype(device)
+        # PyTorch's fused attention is about 20x slower in FP16 than FP32 on Pascal GPUs.
+        self.fp32_attention = (
+            device != "cpu"
+            and dtype == torch.float16
+            and torch.cuda.get_device_capability() < (7, 0)
+        )
         self.repetition_penalty = load_generation_config(model_path)["repetition_penalty"]
         self.w = {
             k: v.to(device=device, dtype=dtype)
@@ -288,10 +294,12 @@ class Qwen2:
         if cache is not None:
             k, v = cache.update(i, k, v)
 
+        if self.fp32_attention:
+            q, k, v = q.float(), k.float(), v.float()
         o = F.scaled_dot_product_attention(
             q, k, v, attn_mask=mask, is_causal=mask is None and T > 1, enable_gqa=True
         )
-        o = o.transpose(1, 2).reshape(B, T, self.n_heads * self.head_dim)
+        o = o.to(x.dtype).transpose(1, 2).reshape(B, T, self.n_heads * self.head_dim)
         return F.linear(o, self.p(i, "self_attn.o_proj.weight"))
 
     def mlp(self, x: torch.Tensor, i: int) -> torch.Tensor:
