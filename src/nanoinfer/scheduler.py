@@ -19,6 +19,7 @@ class Request:
     cancelled: bool = False
     length: int = 0  # Prompt plus generated tokens.
     prefilled: int = 0  # Prompt tokens already in the cache.
+    keys: list[bytes] = field(default_factory=list)  # One per full prompt page.
     pages: list[int] = field(default_factory=list)
     output: Queue[int | None] = field(default_factory=Queue)
 
@@ -48,6 +49,7 @@ class Scheduler:
         self.waiting: Queue[Request] = Queue()
 
     def submit(self, request: Request) -> None:
+        request.keys = self.cache.page_keys(request.prompt)
         self.waiting.put(request)
 
     def run(self) -> None:
@@ -74,11 +76,16 @@ class Scheduler:
             self.pending = None
             return
         # The last generated token never enters the cache.
-        pages = self.cache.allocate(len(request.prompt) + request.max_new_tokens - 1)
+        tokens = len(request.prompt) + request.max_new_tokens - 1
+        shared = self.cache.match(request.keys)
+        cached = len(shared) * self.cache.page_size
+        pages = self.cache.allocate(tokens - cached)
         if pages is None:
+            self.cache.release(shared)
             return
         self.pending = None
-        request.pages = pages
+        request.pages = shared + pages
+        request.prefilled = cached
         request.length = len(request.prompt)
         self.tokens[slot, : request.length] = torch.tensor(
             request.prompt, device=self.device
@@ -96,6 +103,7 @@ class Scheduler:
         request.prefilled = end
         if end == len(request.prompt):
             self.prefilling = None
+            self.cache.register(request.keys, request.pages)
             self.emit([slot], logits)
 
     def decode(self) -> None:

@@ -382,3 +382,67 @@ def test_decode_continues_during_prefill(tiny_model, monkeypatch):
         assert short.output.qsize() == decoded + (decoded == 5)
         assert long.output.empty() != done
     assert [list(request) for request in requests] == alone
+
+
+@pytest.mark.parametrize("pages, expected", [(12, [0, 4, 0, 0, 4]), (3, [0, 4, 0, 0, 0])])
+def test_prefix_reuse_matches_single(tiny_model, monkeypatch, pages, expected):
+    monkeypatch.setattr(model, "PAGE_SIZE", 2)
+    work = [
+        ([1, 2, 3, 4, 5], 1),
+        ([1, 2, 3, 4, 6], 1),  # Shares two pages with the first prompt.
+        ([3, 4, 5], 3),  # The same tokens as an earlier page, at another position.
+        ([9, 8, 7, 6, 5], 1),  # Evicts the first prompt from the small pool.
+        ([1, 2, 3, 4, 5], 1),
+    ]
+    scheduler = Scheduler(tiny_model, eos_token_id=-1, max_batch=1, pages=pages)
+    select, starts, skipped = scheduler.cache.select, [], []
+
+    def record(pages, lengths):
+        starts.append(lengths[0])
+        select(pages, lengths)
+
+    monkeypatch.setattr(scheduler.cache, "select", record)
+    for prompt, n in work:
+        starts.clear()
+        request = Request(prompt, n)
+        scheduler.submit(request)
+        scheduler.step()
+        while any(scheduler.running):
+            scheduler.step()
+        alone = generate(tiny_model, torch.tensor([prompt]), n, eos_token_id=-1)
+        assert list(request) == alone[0].tolist()
+        assert sorted(scheduler.cache.free) == list(range(pages))
+        skipped.append(starts[0])
+    assert skipped == expected
+
+
+def test_shared_page_outlives_first_request(tiny_model, monkeypatch):
+    monkeypatch.setattr(model, "PAGE_SIZE", 2)
+    scheduler = Scheduler(tiny_model, eos_token_id=-1, max_batch=2)
+    first, second = Request([1, 2, 3], 3), Request([1, 2, 4], 3)
+    scheduler.submit(first)
+    scheduler.step()
+    scheduler.submit(second)
+    scheduler.step()
+    assert scheduler.running == [None, second]
+    assert second.pages[0] == first.pages[0]
+    assert second.pages[0] not in scheduler.cache.free
+    scheduler.cache.k[:, scheduler.cache.free] = 100.0
+    scheduler.step()
+    alone = generate(tiny_model, torch.tensor([[1, 2, 4]]), 3, eos_token_id=-1)
+    assert list(second) == alone[0].tolist()
+
+
+def test_waiting_request_returns_shared_pages(tiny_model, monkeypatch):
+    monkeypatch.setattr(model, "PAGE_SIZE", 2)
+    scheduler = Scheduler(tiny_model, eos_token_id=-1, max_batch=2, pages=4)
+    first, second = Request([1, 2, 3], 3), Request([1, 2, 4], 3)
+    scheduler.submit(first)
+    scheduler.step()
+    scheduler.submit(second)
+    scheduler.step()
+    assert scheduler.pending is second  # It shares a page but needs two more.
+    while any(scheduler.running) or scheduler.pending:
+        scheduler.step()
+    assert len(list(second)) == 3
+    assert sorted(scheduler.cache.free) == [0, 1, 2, 3]

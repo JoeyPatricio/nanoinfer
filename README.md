@@ -79,6 +79,10 @@ a full context for every request in the batch. `--pages` sets its size, so
 `--max-batch 32 --pages 2048` runs up to 32 short requests in the memory that
 eight full contexts take.
 
+Requests whose prompts start with the same tokens, such as a system prompt, share the
+pages for that part and skip its prefill. Finished prompts stay cached until their pages
+are needed.
+
 <details>
 <summary>Supported endpoints and parameters</summary>
 

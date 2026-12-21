@@ -1,5 +1,6 @@
 import math
 import warnings
+from hashlib import sha256
 from pathlib import Path
 
 import torch
@@ -130,16 +131,56 @@ class PagedCache:
         self.k = k  # (layers, pages, n_kv, page_size, head_dim)
         self.v = v
         self.page_size = k.shape[3]
-        self.free = list(range(k.shape[1]))
+        self.free = list(range(k.shape[1]))  # Least recently used first.
+        self.refs = [0] * k.shape[1]  # Requests using each page.
+        self.page_by_key: dict[bytes, int] = {}
+        self.key_by_page: dict[int, bytes] = {}
 
     def allocate(self, tokens: int) -> list[int] | None:
         count = math.ceil(tokens / self.page_size)
         if count > len(self.free):
             return None
-        return [self.free.pop() for _ in range(count)]
+        pages = self.free[:count]
+        del self.free[:count]
+        for page in pages:
+            self.refs[page] = 1
+            if page in self.key_by_page:
+                del self.page_by_key[self.key_by_page.pop(page)]
+        return pages
 
     def release(self, pages: list[int]) -> None:
-        self.free.extend(pages)
+        # Free the end of a prompt first so that shared beginnings last longer.
+        for page in reversed(pages):
+            self.refs[page] -= 1
+            if self.refs[page] == 0:
+                self.free.append(page)
+
+    def page_keys(self, prompt: list[int]) -> list[bytes]:
+        keys, key = [], b""
+        # Leave out the last token because prefill needs one to predict from.
+        for i in range((len(prompt) - 1) // self.page_size):
+            tokens = prompt[i * self.page_size : (i + 1) * self.page_size]
+            key = sha256(key + repr(tokens).encode()).digest()
+            keys.append(key)
+        return keys
+
+    def match(self, keys: list[bytes]) -> list[int]:
+        pages = []
+        for key in keys:
+            if key not in self.page_by_key:
+                break
+            page = self.page_by_key[key]
+            if self.refs[page] == 0:
+                self.free.remove(page)
+            self.refs[page] += 1
+            pages.append(page)
+        return pages
+
+    def register(self, keys: list[bytes], pages: list[int]) -> None:
+        for key, page in zip(keys, pages):
+            if key not in self.page_by_key:
+                self.page_by_key[key] = page
+                self.key_by_page[page] = key
 
     def select(self, pages: list[list[int]], lengths: list[int]) -> None:
         width = max(len(p) for p in pages)

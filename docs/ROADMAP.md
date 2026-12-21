@@ -1,7 +1,3 @@
-## KV cache management
-
-- Prefix caching *
-
 ## First release
 
 - Output quality and perplexity benchmarks

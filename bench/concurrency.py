@@ -1,7 +1,7 @@
 import argparse
 import json
 from collections import deque
-from itertools import pairwise
+from itertools import count, pairwise
 from pathlib import Path
 from statistics import quantiles
 from time import perf_counter
@@ -15,6 +15,7 @@ from nanoinfer.weights import MODEL
 
 PROMPT_LENGTHS = (32, 128, 512, 1024)
 NEW_TOKENS = (64, 128, 256)
+unique = count()
 
 
 class TokenTimes:
@@ -40,6 +41,8 @@ def measure(scheduler, work, concurrency):
     while pending or active:
         while pending and len(active) < concurrency:
             prompt, new_tokens = pending.popleft()
+            # A unique first token keeps the prefix cache from skipping prefill.
+            prompt = [next(unique), *prompt[1:]]
             active.append(TokenTimes())
             scheduler.submit(Request(prompt, new_tokens, output=active[-1]))
         scheduler.step()
