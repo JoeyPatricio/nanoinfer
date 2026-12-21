@@ -1,7 +1,5 @@
 ## KV cache management
 
-- PagedAttention reference implementation in PyTorch *
-- Chunked prefill *
 - Prefix caching *
 
 ## First release

@@ -350,3 +350,35 @@ def test_idle_slot_leaves_free_pages_alone(tiny_model, monkeypatch):
     scheduler.cache.k[:, free] = 100.0
     scheduler.step()
     assert (scheduler.cache.k[:, free] == 100.0).all()
+
+
+def test_chunked_prefill_matches_full(tiny_model, monkeypatch):
+    monkeypatch.setattr(model, "PAGE_SIZE", 2)
+    ids = torch.tensor([[3, 1, 4, 1, 5]])
+    expected = tiny_model.forward(ids)
+    cache = tiny_model.make_pages(1)
+    pages = cache.allocate(5)
+    for start, end in ((0, 1), (1, 3), (3, 5)):
+        cache.select([pages], [start])
+        logits = tiny_model.forward(ids[:, start:end], cache=cache)
+        torch.testing.assert_close(logits, expected[:, start:end])
+
+
+def test_decode_continues_during_prefill(tiny_model, monkeypatch):
+    monkeypatch.setattr("nanoinfer.scheduler.CHUNK_SIZE", 2)
+    prompts = [([7], 5), ([1, 2, 3, 4, 5], 1)]
+    alone = [
+        generate(tiny_model, torch.tensor([p]), n, eos_token_id=-1)[0].tolist()
+        for p, n in prompts
+    ]
+    scheduler = Scheduler(tiny_model, eos_token_id=-1, max_batch=2)
+    short, long = requests = [Request(p, n) for p, n in prompts]
+    scheduler.submit(short)
+    scheduler.step()
+    scheduler.submit(long)
+    # Three chunks of the long prompt, with one short token decoded after each.
+    for decoded, done in ((3, False), (4, False), (5, True)):
+        scheduler.step()
+        assert short.output.qsize() == decoded + (decoded == 5)
+        assert long.output.empty() != done
+    assert [list(request) for request in requests] == alone

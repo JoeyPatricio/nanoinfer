@@ -7,6 +7,8 @@ import torch
 from nanoinfer.engine import sample
 from nanoinfer.model import Qwen2
 
+CHUNK_SIZE = 256  # Prompt tokens to process between decode steps.
+
 
 @dataclass(eq=False)
 class Request:
@@ -16,6 +18,7 @@ class Request:
     top_k: int = 0
     cancelled: bool = False
     length: int = 0  # Prompt plus generated tokens.
+    prefilled: int = 0  # Prompt tokens already in the cache.
     pages: list[int] = field(default_factory=list)
     output: Queue[int | None] = field(default_factory=Queue)
 
@@ -40,6 +43,7 @@ class Scheduler:
             max_batch, self.ctx_size + 1, dtype=torch.long, device=self.device
         )
         self.running: list[Request | None] = [None] * max_batch
+        self.prefilling: int | None = None  # Slot whose prompt is being processed.
         self.pending: Request | None = None  # Waiting for free pages.
         self.waiting: Queue[Request] = Queue()
 
@@ -52,10 +56,11 @@ class Scheduler:
 
     @torch.inference_mode()
     def step(self) -> None:
-        if None in self.running:
+        if self.prefilling is None and None in self.running:
             self.admit(self.running.index(None))
-        if any(self.running):
-            self.decode()
+        if self.prefilling is not None:
+            self.prefill(self.prefilling)
+        self.decode()
 
     def admit(self, slot: int) -> None:
         if self.pending is None:
@@ -74,16 +79,29 @@ class Scheduler:
             return
         self.pending = None
         request.pages = pages
-        ids = torch.tensor([request.prompt], device=self.device)
-        request.length = ids.shape[1]
-        self.tokens[slot, : request.length] = ids[0]
+        request.length = len(request.prompt)
+        self.tokens[slot, : request.length] = torch.tensor(
+            request.prompt, device=self.device
+        )
         self.running[slot] = request
-        self.cache.select([pages], [0])
+        self.prefilling = slot
+
+    def prefill(self, slot: int) -> None:
+        request = self.running[slot]
+        start = request.prefilled
+        end = min(start + CHUNK_SIZE, len(request.prompt))
+        self.cache.select([request.pages], [start])
+        ids = self.tokens[slot : slot + 1, start:end]
         logits = self.model.forward(ids, cache=self.cache, last_token_only=True)
-        self.emit([slot], logits)
+        request.prefilled = end
+        if end == len(request.prompt):
+            self.prefilling = None
+            self.emit([slot], logits)
 
     def decode(self) -> None:
-        slots = [i for i, request in enumerate(self.running) if request]
+        slots = [i for i, r in enumerate(self.running) if r and i != self.prefilling]
+        if not slots:
+            return
         active = [self.running[i] for i in slots]
         # The newest token of each request is not in the cache yet.
         lengths = [r.length - 1 for r in active]

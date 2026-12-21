@@ -153,7 +153,7 @@ class PagedCache:
         self.page = self.table.gather(1, positions // self.page_size)  # (B, T)
         self.offset = positions % self.page_size
         self.end = self.longest + T
-        if len(self.lengths) == 1:
+        if len(self.lengths) == 1 and (T == 1 or self.longest == 0):
             return positions, None
         cols = torch.arange(self.end, device=self.k.device)
         return positions, (cols <= positions[:, :, None])[:, None]  # (B, 1, T, end)
