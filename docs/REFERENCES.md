@@ -20,12 +20,20 @@
 - Nitish Shirish Keskar, Bryan McCann, Lav R. Varshney, Caiming Xiong, and Richard Socher.
   [CTRL: A Conditional Transformer Language Model for Controllable Generation](https://arxiv.org/abs/1909.05858).
   2019.
-- Angela Fan, Mike Lewis, and Yann Dauphin.
-  [Hierarchical Neural Story Generation](https://arxiv.org/abs/1805.04833).
-  2018.
 
 ## Continuous batching
 
 - Gyeong-In Yu, Joo Seong Jeong, Geon-Woo Kim, Soojeong Kim, and Byung-Gon Chun.
   [Orca: A Distributed Serving System for Transformer-Based Generative Models](https://www.usenix.org/conference/osdi22/presentation/yu).
   OSDI 2022.
+
+## KV cache management
+
+- Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, and Ion Stoica.
+  [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180).
+  SOSP 2023.
+- Amey Agrawal, Nitin Kedia, Ashish Panwar, Jayashree Mohan, Nipun Kwatra, Bhargav S. Gulavani, Alexey Tumanov, and Ramachandran Ramjee.
+  [Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve](https://www.usenix.org/conference/osdi24/presentation/agrawal).
+  OSDI 2024.
+- vLLM.
+  [Automatic Prefix Caching](https://docs.vllm.ai/en/latest/design/prefix_caching.html).
