@@ -10,8 +10,6 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "accelerate>=1.16.0",
-    "pytest>=9.2.0",
     "safetensors>=0.8.0",
     "torch>=2.14.1",
     "transformers>=5.27.1",
@@ -19,6 +17,9 @@ dependencies = [
 
 [project.scripts]
 nanoinfer = "nanoinfer:main"
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
 
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13.0"]
