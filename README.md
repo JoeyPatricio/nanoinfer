@@ -1,6 +1,6 @@
 # nanoinfer
 
-![nanoinfer streaming a haiku about a GPU dreaming of snow](assets/nanoinfer.gif)
+![nanoinfer streaming a haiku about a GPU dreaming of snow](https://raw.githubusercontent.com/JoeyPatricio/nanoinfer/main/assets/nanoinfer.gif)
 
 [![PyPI version](https://img.shields.io/pypi/v/nanoinfer)](https://pypi.org/project/nanoinfer/)
 
@@ -15,6 +15,13 @@ Install nanoinfer with Python 3.12 or later.
 ```sh
 pip install nanoinfer
 nanoinfer
+```
+
+GTX 10-series GPUs need a PyTorch build for CUDA 12.6. Without it, nanoinfer runs
+on the CPU.
+
+```sh
+pip install nanoinfer "torch==2.14.1+cu126" --extra-index-url https://download.pytorch.org/whl/cu126
 ```
 
 The first run downloads Qwen2.5-1.5B-Instruct from Hugging Face. Enter a
@@ -108,14 +115,14 @@ Qwen2.5-1.5B-Instruct on an NVIDIA RTX 3060 (12 GB), BF16, batch size 1.
 | nanoinfer | 39.6 | 1.02x |
 
 Throughput includes prefill and decoding. Each engine ran one warmup,
-then generated 256 tokens for each of [20 prompts](tests/prompts.json).
+then generated 256 tokens for each of [20 prompts](https://github.com/JoeyPatricio/nanoinfer/blob/main/tests/prompts.json).
 The table shows the mean generation rate, excluding model loading and tokenization.
 
 ```sh
 uv run python bench/baseline_hf.py
 ```
 
-See the [benchmark guide](docs/BENCHMARKS.md) for exact versions and setup.
+See the [benchmark guide](https://github.com/JoeyPatricio/nanoinfer/blob/main/docs/BENCHMARKS.md) for exact versions and setup.
 
 <details>
 <summary>Prefill, decode, and peak GPU memory</summary>
@@ -232,7 +239,7 @@ has grown by more than 1 MiB once the load drains.
 <summary>GTX 1060 with 6 GB of VRAM</summary>
 
 These runs used a laptop GTX 1060 Max-Q in FP16 with PyTorch 2.14.1+cu126. The
-[benchmark guide](docs/BENCHMARKS.md#pascal-gpus) covers the install for GTX 10-series GPUs.
+[benchmark guide](https://github.com/JoeyPatricio/nanoinfer/blob/main/docs/BENCHMARKS.md#pascal-gpus) covers the install for GTX 10-series GPUs.
 
 | Prompt tokens | TTFT (ms) | Prefill (tok/s) | Decode (tok/s) | TPOT (ms) | Peak VRAM (MiB) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -289,7 +296,7 @@ weights and KV cache, greedy decoding, and a 1.1 repetition penalty.
 | 1,024 | 138.51 | 149.73 | 39.82 | 80.56 |
 | 2,048 | 275.30 | 303.26 | 39.69 | 78.78 |
 
-The [benchmark guide](docs/BENCHMARKS.md#llamacpp) covers the build, model
+The [benchmark guide](https://github.com/JoeyPatricio/nanoinfer/blob/main/docs/BENCHMARKS.md#llamacpp) covers the build, model
 conversion, and commands.
 
 The client uses server timings, excluding HTTP overhead. The server's
@@ -328,4 +335,4 @@ Run `uv run pytest` on a CUDA GPU with native BF16 support for the full suite,
 including Hugging Face comparisons and golden outputs. The suite loads the
 1.5B checkpoint and can use more than 12 GB of system RAM.
 
-See the [roadmap](docs/ROADMAP.md) for planned work.
+See the [roadmap](https://github.com/JoeyPatricio/nanoinfer/blob/main/docs/ROADMAP.md) for planned work.
