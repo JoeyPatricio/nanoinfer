@@ -1,6 +1,5 @@
 ## First release
 
-- Output quality and perplexity benchmarks
 - Sustained load and memory tests
 - Benchmarks on GPUs with 4 to 6 GB of VRAM
 - Reproducible performance comparisons and setup guide

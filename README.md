@@ -152,6 +152,27 @@ uv run python bench/benchmark.py --device cpu --prompt-lengths 32 128 --new-toke
 </details>
 
 <details>
+<summary>Output quality and perplexity</summary>
+
+```sh
+uv run python bench/quality.py
+```
+
+| Engine | Precision | Perplexity | KL from HF (nats/token) | Top-1 agreement |
+| --- | --- | ---: | ---: | ---: |
+| Hugging Face Transformers | BF16 | 9.6465 | | |
+| nanoinfer | BF16 | 9.6466 | 0.000660 | 98.89% |
+| nanoinfer | FP16 | 9.6399 | 0.000727 | 97.92% |
+
+The benchmark splits the WikiText-2 test set into 146 windows of 2,048 tokens and
+scores every token after the first in each window. KL divergence and top-1
+agreement compare next-token predictions with Hugging Face at the GPU's native
+precision. Select nanoinfer's precision with `--dtype`. A full run takes about
+two minutes, and `--limit 4` gives a quick check.
+
+</details>
+
+<details>
 <summary>Concurrent requests</summary>
 
 ```sh
