@@ -7,6 +7,7 @@ from statistics import quantiles
 from time import perf_counter
 
 import torch
+from benchmark import cap_vram
 from transformers import AutoTokenizer
 
 from nanoinfer.model import DTYPES, Qwen2, resolve_dtype
@@ -68,13 +69,21 @@ def main():
     )
     parser.add_argument("--concurrency", type=int, nargs="+", default=[1, 2, 4, 8, 16])
     parser.add_argument("--max-batch", type=int, default=8)
+    parser.add_argument("--pages", type=int, help="KV cache pages")
     parser.add_argument("--requests", type=int, default=36)
     parser.add_argument("--dtype", choices=DTYPES)
+    parser.add_argument(
+        "--vram-gib", type=float, help="Emulate the memory limit of a smaller GPU"
+    )
     args = parser.parse_args()
     if min(args.concurrency) < 1 or args.max_batch < 1 or args.requests < 2:
         parser.error("Use positive concurrency and batch sizes and at least 2 requests")
     try:
         dtype = resolve_dtype("cuda", args.dtype)
+        if args.vram_gib is not None:
+            cap_vram(args.vram_gib)
+        # An unreachable EOS gives every run the same number of tokens.
+        scheduler = Scheduler(Qwen2(dtype=dtype), -1, args.max_batch, args.pages)
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -92,11 +101,11 @@ def main():
         for i in range(args.requests)
     ]
 
-    # An unreachable EOS gives every run the same number of tokens.
-    scheduler = Scheduler(Qwen2(dtype=dtype), -1, args.max_batch)
+    cap = "" if args.vram_gib is None else f" | capped at {args.vram_gib:g} GiB"
     print(
         f"{MODEL} | {torch.cuda.get_device_name()} | {dtype}"
-        f" | {args.max_batch} slots | {args.requests} requests",
+        f" | {args.max_batch} slots | {len(scheduler.cache.refs)} pages"
+        f" | {args.requests} requests{cap}",
         flush=True,
     )
     print("Clients   Tok/s   TTFT p50 ms   TTFT p95 ms   Gap p50 ms   Gap p99 ms")

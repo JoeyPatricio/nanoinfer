@@ -44,6 +44,16 @@ class TimedModel:
         return self.model.forward(ids, cache=cache, last_token_only=last_token_only)
 
 
+def cap_vram(gib):
+    """Leave PyTorch the memory it would have on a card with `gib` GiB of VRAM."""
+    torch.zeros(1, device="cuda")  # Create the CUDA context so that it counts as used.
+    free, total = torch.cuda.mem_get_info()
+    limit = gib * 2**30 - (total - free) + torch.cuda.memory_reserved()
+    if not 0 < limit < total:
+        raise ValueError(f"Cannot emulate {gib} GiB on this GPU")
+    torch.cuda.set_per_process_memory_fraction(limit / total)
+
+
 def measure(model, ids, new_tokens, *, temperature=0.0, top_k=0):
     timed = TimedModel(model)
     if ids.is_cuda:
@@ -118,6 +128,9 @@ def main():
     parser.add_argument("--top-k", type=int, default=0)
     parser.add_argument("--dtype", choices=DTYPES)
     parser.add_argument("--ctx-size", type=int, help="Maximum nanoinfer sequence positions")
+    parser.add_argument(
+        "--vram-gib", type=float, help="Emulate the memory limit of a smaller GPU"
+    )
     parser.add_argument("--new-tokens", type=int, default=256)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(
@@ -133,8 +146,8 @@ def main():
             "Use positive prompt lengths, at least 2 new tokens and at least 1 repeat"
         )
     if args.llama_port is not None:
-        if args.ctx_size is not None or args.dtype is not None:
-            parser.error("--ctx-size and --dtype apply only to nanoinfer")
+        if any(v is not None for v in (args.ctx_size, args.dtype, args.vram_gib)):
+            parser.error("--ctx-size, --dtype and --vram-gib apply only to nanoinfer")
         if args.temperature or args.top_k:
             parser.error("The llama-server benchmark uses greedy decoding")
         label = f"llama-server on port {args.llama_port}"
@@ -142,6 +155,8 @@ def main():
     else:
         cuda = args.device == "cuda"
         ctx_size = DEFAULT_CTX_SIZE if args.ctx_size is None else args.ctx_size
+        if args.vram_gib is not None and not cuda:
+            parser.error("--vram-gib requires CUDA")
         if max(args.prompt_lengths) + args.new_tokens - 1 > ctx_size:
             parser.error(
                 f"Prompt plus generated tokens minus one exceeds {ctx_size} positions"
@@ -149,11 +164,15 @@ def main():
         try:
             validate_sampling(args.temperature, args.top_k)
             dtype = resolve_dtype(args.device, args.dtype)
+            if args.vram_gib is not None:
+                cap_vram(args.vram_gib)
             model = Qwen2(device=args.device, dtype=dtype, ctx_size=ctx_size)
         except ValueError as exc:
             parser.error(str(exc))
         device = torch.cuda.get_device_name() if cuda else "CPU"
         label = f"{MODEL} | {device} | {dtype}"
+        if args.vram_gib is not None:
+            label += f" | capped at {args.vram_gib:g} GiB"
         if args.temperature:
             label += f" | temperature {args.temperature} | top-k {args.top_k}"
         run = partial(measure, model, temperature=args.temperature, top_k=args.top_k)

@@ -227,6 +227,28 @@ has grown by more than 1 MiB once the load drains.
 </details>
 
 <details>
+<summary>Memory limits of 4 and 6 GiB</summary>
+
+`--vram-gib` caps PyTorch's memory at what a smaller GPU would leave it after the
+CUDA context and display. These runs used the RTX 3060 with eight clients, so they
+show what fits, not how fast a smaller GPU runs.
+
+```sh
+uv run python bench/concurrency.py --vram-gib 4 --pages 1024 --concurrency 8
+```
+
+| Limit | Cache pages | Tokens/s | Peak VRAM (MiB) | Peak device memory (MiB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 GiB | 2,048 (default) | Out of memory | | |
+| 4 GiB | 1,024 | 189.1 | 3,422.8 | 3,822 |
+| 6 GiB | 2,048 (default) | 187.6 | 3,870.8 | 4,270 |
+
+Device memory comes from `nvidia-smi` and includes the CUDA context and display.
+At batch size 1, a 2,048-token prompt with 256 new tokens also fits in 4 GiB.
+
+</details>
+
+<details>
 <summary>llama.cpp comparison</summary>
 
 On the same RTX 3060, llama.cpp build 12714 (`0ce7f213b`) decoded about
