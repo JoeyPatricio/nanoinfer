@@ -1,3 +1,4 @@
+import math
 import warnings
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import torch.nn.functional as F
 
 from nanoinfer.weights import load_config, load_generation_config, load_weights
 
+PAGE_SIZE = 16
 DEFAULT_CTX_SIZE = 4096
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16, "fp32": torch.float32}
 
@@ -121,33 +123,51 @@ class KVCache:
         return self.k[i, :, :, : self.length], self.v[i, :, :, : self.length]
 
 
-class SlotCache:
-    """One row per running request. Each row has its own length."""
+class PagedCache:
+    """A pool of fixed-size pages shared by all requests."""
 
     def __init__(self, k: torch.Tensor, v: torch.Tensor) -> None:
-        self.k = k
+        self.k = k  # (layers, pages, n_kv, page_size, head_dim)
         self.v = v
-        self.lengths = torch.zeros(k.shape[1], dtype=torch.long, device=k.device)
+        self.page_size = k.shape[3]
+        self.free = list(range(k.shape[1]))
 
-    def slot(self, i: int) -> KVCache:
-        return KVCache(self.k[:, i : i + 1], self.v[:, i : i + 1])
+    def allocate(self, tokens: int) -> list[int] | None:
+        count = math.ceil(tokens / self.page_size)
+        if count > len(self.free):
+            return None
+        return [self.free.pop() for _ in range(count)]
+
+    def release(self, pages: list[int]) -> None:
+        self.free.extend(pages)
+
+    def select(self, pages: list[list[int]], lengths: list[int]) -> None:
+        width = max(len(p) for p in pages)
+        rows = [p + [0] * (width - len(p)) for p in pages]
+        self.table = torch.tensor(rows, device=self.k.device)  # (B, width)
+        self.lengths = torch.tensor(lengths, device=self.k.device)
+        self.longest = max(lengths)
 
     def prepare(self, T: int) -> tuple[torch.Tensor, torch.Tensor | None]:
-        self.rows = torch.arange(len(self.lengths), device=self.k.device)
-        self.end = int(self.lengths.max()) + 1
-        positions = self.lengths[:, None]
+        positions = self.lengths[:, None] + torch.arange(T, device=self.k.device)
+        self.page = self.table.gather(1, positions // self.page_size)  # (B, T)
+        self.offset = positions % self.page_size
+        self.end = self.longest + T
         if len(self.lengths) == 1:
             return positions, None
         cols = torch.arange(self.end, device=self.k.device)
-        return positions, (cols <= positions)[:, None, None]  # (B, 1, 1, end)
+        return positions, (cols <= positions[:, :, None])[:, None]  # (B, 1, T, end)
 
     def update(
         self, i: int, k: torch.Tensor, v: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        self.k[i, self.rows, :, self.lengths] = k[:, :, 0]
-        self.v[i, self.rows, :, self.lengths] = v[:, :, 0]
-        B = len(self.lengths)
-        return self.k[i, :B, :, : self.end], self.v[i, :B, :, : self.end]
+        return self.store(self.k[i], k), self.store(self.v[i], v)
+
+    def store(self, pool: torch.Tensor, new: torch.Tensor) -> torch.Tensor:
+        pool[self.page, :, self.offset] = new.transpose(1, 2)
+        used = self.table[:, : math.ceil(self.end / self.page_size)]
+        pages = pool[used].transpose(1, 2)  # (B, n_kv, columns, page_size, head_dim)
+        return pages.flatten(2, 3)[:, :, : self.end]
 
 
 class Qwen2:
@@ -183,13 +203,18 @@ class Qwen2:
         batch = 1 if pad is None else pad.shape[0]
         return KVCache(*self.allocate(batch, max_seq_len), pad)
 
-    def make_slots(self, slots: int) -> SlotCache:
-        return SlotCache(*self.allocate(slots, self.cos.shape[0]))
+    def make_pages(self, slots: int, pages: int | None = None) -> PagedCache:
+        full = math.ceil(self.cos.shape[0] / PAGE_SIZE)  # Pages in one full context.
+        if pages is None:
+            pages = slots * full
+        if pages < full:
+            raise ValueError(f"The cache needs at least {full} pages")
+        return PagedCache(*self.allocate(pages, PAGE_SIZE))
 
     def allocate(self, batch: int, length: int) -> tuple[torch.Tensor, torch.Tensor]:
         shape = (self.n_layers, batch, self.n_kv, length, self.head_dim)
         weight = self.w["model.embed_tokens.weight"]
-        return weight.new_empty(shape), weight.new_empty(shape)
+        return weight.new_zeros(shape), weight.new_zeros(shape)
 
     def p(self, i: int, name: str) -> torch.Tensor:
         return self.w[f"model.layers.{i}.{name}"]
@@ -199,7 +224,7 @@ class Qwen2:
         x: torch.Tensor,
         i: int,
         positions: torch.Tensor,
-        cache: KVCache | SlotCache | None = None,
+        cache: KVCache | PagedCache | None = None,
         mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         query = F.linear(
@@ -238,7 +263,7 @@ class Qwen2:
         x: torch.Tensor,
         i: int,
         positions: torch.Tensor,
-        cache: KVCache | SlotCache | None = None,
+        cache: KVCache | PagedCache | None = None,
         mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         # attention block
@@ -253,7 +278,7 @@ class Qwen2:
         self,
         ids: torch.Tensor,
         *,
-        cache: KVCache | SlotCache | None = None,
+        cache: KVCache | PagedCache | None = None,
         last_token_only: bool = False,
     ) -> torch.Tensor:
         T = ids.shape[1]

@@ -313,3 +313,40 @@ def test_rejected_chat_request(chat, params, message):
         post(**params)
     assert exc.value.code == 400
     assert message in json.load(exc.value)["error"]["message"]
+
+
+@pytest.mark.parametrize("pages", [3, 5, None])
+def test_paged_requests_match_single(tiny_model, monkeypatch, pages):
+    monkeypatch.setattr(model, "PAGE_SIZE", 2)
+    work = [([7], 5), ([1, 2, 3], 3), ([4, 5], 2), ([9, 8], 4), ([6], 1)]
+    alone = [
+        generate(tiny_model, torch.tensor([p]), n, eos_token_id=-1)[0].tolist()
+        for p, n in work
+    ]
+    scheduler = Scheduler(tiny_model, eos_token_id=-1, max_batch=3, pages=pages)
+    cache = scheduler.cache
+    cache.k.fill_(100.0)  # Stale values must never reach a request.
+    cache.v.fill_(100.0)
+    requests = [Request(prompt, n) for prompt, n in work]
+    for request in requests:
+        scheduler.submit(request)
+    while scheduler.pending or any(scheduler.running) or not scheduler.waiting.empty():
+        scheduler.step()
+        held = [page for r in scheduler.running if r for page in r.pages]
+        assert sorted(held + cache.free) == list(range(cache.k.shape[1]))
+    assert [list(request) for request in requests] == alone
+
+
+def test_idle_slot_leaves_free_pages_alone(tiny_model, monkeypatch):
+    monkeypatch.setattr(model, "PAGE_SIZE", 2)
+    scheduler = Scheduler(tiny_model, eos_token_id=-1, max_batch=2)
+    short, long = Request([7], 3), Request([1], 5)
+    scheduler.submit(short)
+    scheduler.submit(long)
+    scheduler.step()
+    scheduler.step()
+    assert scheduler.running == [None, long]
+    free = list(scheduler.cache.free)
+    scheduler.cache.k[:, free] = 100.0
+    scheduler.step()
+    assert (scheduler.cache.k[:, free] == 100.0).all()

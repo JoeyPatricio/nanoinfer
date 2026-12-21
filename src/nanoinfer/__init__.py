@@ -34,6 +34,12 @@ def main() -> None:
         default=8,
         help="Requests the API runs at once (default: %(default)s)",
     )
+    parser.add_argument(
+        "--pages",
+        type=int,
+        help="16-token KV cache pages the API shares between requests"
+        " (default: enough for every request to fill the context)",
+    )
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--top-k", type=int, default=0)
     parser.add_argument("--dtype", choices=DTYPES)
@@ -82,7 +88,10 @@ def main() -> None:
 
         if args.max_batch < 1:
             parser.error("--max-batch must be at least 1")
-        scheduler = Scheduler(model, tok.eos_token_id, args.max_batch)
+        try:
+            scheduler = Scheduler(model, tok.eos_token_id, args.max_batch, args.pages)
+        except ValueError as exc:
+            parser.error(str(exc))
         address = (args.host, args.port)
         with Server(address, scheduler, tok, name, args.temperature, args.top_k) as server:
             Thread(target=server.serve_forever, daemon=True).start()

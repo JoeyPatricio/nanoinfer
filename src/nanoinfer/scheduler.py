@@ -16,6 +16,7 @@ class Request:
     top_k: int = 0
     cancelled: bool = False
     length: int = 0  # Prompt plus generated tokens.
+    pages: list[int] = field(default_factory=list)
     output: Queue[int | None] = field(default_factory=Queue)
 
     def __iter__(self) -> Iterator[int]:
@@ -23,16 +24,23 @@ class Request:
 
 
 class Scheduler:
-    def __init__(self, model: Qwen2, eos_token_id: int, max_batch: int) -> None:
+    def __init__(
+        self,
+        model: Qwen2,
+        eos_token_id: int,
+        max_batch: int,
+        pages: int | None = None,
+    ) -> None:
         self.model = model
         self.eos_token_id = eos_token_id
         self.ctx_size = model.cos.shape[0]
         self.device = model.cos.device
-        self.cache = model.make_slots(max_batch)
+        self.cache = model.make_pages(max_batch, pages)
         self.tokens = torch.zeros(
             max_batch, self.ctx_size + 1, dtype=torch.long, device=self.device
         )
         self.running: list[Request | None] = [None] * max_batch
+        self.pending: Request | None = None  # Waiting for free pages.
         self.waiting: Queue[Request] = Queue()
 
     def submit(self, request: Request) -> None:
@@ -50,30 +58,39 @@ class Scheduler:
             self.decode()
 
     def admit(self, slot: int) -> None:
-        try:
-            # With nothing to decode, sleep until a request arrives.
-            request = self.waiting.get(block=not any(self.running))
-        except Empty:
-            return
+        if self.pending is None:
+            try:
+                # With nothing to decode, sleep until a request arrives.
+                self.pending = self.waiting.get(block=not any(self.running))
+            except Empty:
+                return
+        request = self.pending
         if request.cancelled:
+            self.pending = None
             return
+        # The last generated token never enters the cache.
+        pages = self.cache.allocate(len(request.prompt) + request.max_new_tokens - 1)
+        if pages is None:
+            return
+        self.pending = None
+        request.pages = pages
         ids = torch.tensor([request.prompt], device=self.device)
         request.length = ids.shape[1]
         self.tokens[slot, : request.length] = ids[0]
         self.running[slot] = request
-        logits = self.model.forward(
-            ids, cache=self.cache.slot(slot), last_token_only=True
-        )
+        self.cache.select([pages], [0])
+        logits = self.model.forward(ids, cache=self.cache, last_token_only=True)
         self.emit([slot], logits)
 
     def decode(self) -> None:
         slots = [i for i, request in enumerate(self.running) if request]
+        active = [self.running[i] for i in slots]
         # The newest token of each request is not in the cache yet.
-        lengths = [r.length - 1 if r else 0 for r in self.running[: slots[-1] + 1]]
-        self.cache.lengths = torch.tensor(lengths, device=self.device)
-        ids = self.tokens[: len(lengths)].gather(1, self.cache.lengths[:, None])
+        lengths = [r.length - 1 for r in active]
+        self.cache.select([r.pages for r in active], lengths)
+        ids = self.tokens[slots, lengths][:, None]
         logits = self.model.forward(ids, cache=self.cache, last_token_only=True)
-        self.emit(slots, logits[slots])
+        self.emit(slots, logits)
 
     def emit(self, slots: list[int], logits: torch.Tensor) -> None:
         picked = []
@@ -100,4 +117,5 @@ class Scheduler:
                 or request.cancelled
             ):
                 request.output.put(None)
+                self.cache.release(request.pages)
                 self.running[slot] = None

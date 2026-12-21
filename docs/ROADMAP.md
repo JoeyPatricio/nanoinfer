@@ -1,6 +1,5 @@
 ## KV cache management
 
-- Paged KV cache allocation, reuse, and request isolation *
 - PagedAttention reference implementation in PyTorch *
 - Chunked prefill *
 - Prefix caching *
