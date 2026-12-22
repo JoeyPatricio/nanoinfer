@@ -1,11 +1,12 @@
 from collections.abc import Iterator
+from copy import copy
 from dataclasses import dataclass, field
 from queue import Empty, Queue
 
 import torch
 
 from nanoinfer.engine import sample
-from nanoinfer.model import Qwen2
+from nanoinfer.model import PagedCache, Qwen2
 
 CHUNK_SIZE = 256  # Prompt tokens to process between decode steps.
 
@@ -27,6 +28,49 @@ class Request:
         return iter(self.output.get, None)
 
 
+class DecodeInputs:
+    def __init__(self, ids: torch.Tensor, cache: PagedCache) -> None:
+        self.ids = torch.empty_like(ids)
+        self.table = torch.empty_like(cache.table)
+        self.lengths = torch.empty_like(cache.lengths)
+
+    def update(self, ids: torch.Tensor, cache: PagedCache) -> None:
+        self.ids.copy_(ids)
+        self.table.copy_(cache.table)
+        self.lengths.copy_(cache.lengths)
+
+
+class DecodeGraph:
+    def __init__(self, model: Qwen2, ids: torch.Tensor, cache: PagedCache) -> None:
+        self.inputs = DecodeInputs(ids, cache)
+        self.inputs.update(ids, cache)
+
+        static_cache = copy(cache)
+        static_cache.table = self.inputs.table
+        static_cache.lengths = self.inputs.lengths
+        static_cache.fixed_width = True
+
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
+
+        with torch.cuda.stream(stream):
+            for _ in range(3):
+                model.forward(self.inputs.ids, cache=static_cache, last_token_only=True)
+
+        torch.cuda.current_stream().wait_stream(stream)
+
+        self.graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(self.graph):
+            self.logits = model.forward(
+                self.inputs.ids, cache=static_cache, last_token_only=True
+            )
+
+    def replay(self, ids: torch.Tensor, cache: PagedCache) -> torch.Tensor:
+        self.inputs.update(ids, cache)
+        self.graph.replay()
+        return self.logits
+
+
 class Scheduler:
     def __init__(
         self,
@@ -40,6 +84,7 @@ class Scheduler:
         self.ctx_size = model.cos.shape[0]
         self.device = model.cos.device
         self.cache = model.make_pages(max_batch, pages)
+        self.graphs: dict[int, DecodeGraph] = {}
         self.tokens = torch.zeros(
             max_batch, self.ctx_size + 1, dtype=torch.long, device=self.device
         )
@@ -115,7 +160,15 @@ class Scheduler:
         lengths = [r.length - 1 for r in active]
         self.cache.select([r.pages for r in active], lengths)
         ids = self.tokens[slots, lengths][:, None]
-        logits = self.model.forward(ids, cache=self.cache, last_token_only=True)
+        if self.device.type == "cuda":
+            batch = len(active)
+            graph = self.graphs.get(batch)
+            if graph is None or graph.inputs.table.shape != self.cache.table.shape:
+                graph = DecodeGraph(self.model, ids, self.cache)
+                self.graphs[batch] = graph
+            logits = graph.replay(ids, self.cache)
+        else:
+            logits = self.model.forward(ids, cache=self.cache, last_token_only=True)
         self.emit(slots, logits)
 
     def emit(self, slots: list[int], logits: torch.Tensor) -> None:

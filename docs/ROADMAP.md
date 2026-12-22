@@ -1,6 +1,5 @@
 ## Decode and kernel optimization
 
-- CUDA graphs for decoding *
 - Triton kernel benchmarks and correctness tests
 - FlashAttention in Triton *
 - PagedAttention in Triton *

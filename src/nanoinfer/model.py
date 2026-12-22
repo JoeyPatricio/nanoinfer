@@ -182,7 +182,10 @@ class PagedCache:
                 self.page_by_key[key] = page
                 self.key_by_page[page] = key
 
-    def select(self, pages: list[list[int]], lengths: list[int]) -> None:
+    def select(
+        self, pages: list[list[int]], lengths: list[int], *, fixed_width: bool = False
+    ) -> None:
+        self.fixed_width = fixed_width
         width = max(len(p) for p in pages)
         rows = [p + [0] * (width - len(p)) for p in pages]
         self.table = torch.tensor(rows, device=self.k.device)  # (B, width)
@@ -193,9 +196,12 @@ class PagedCache:
         positions = self.lengths[:, None] + torch.arange(T, device=self.k.device)
         self.page = self.table.gather(1, positions // self.page_size)  # (B, T)
         self.offset = positions % self.page_size
-        self.end = self.longest + T
-        if len(self.lengths) == 1 and (T == 1 or self.longest == 0):
-            return positions, None
+        if self.fixed_width:
+            self.end = self.table.shape[1] * self.page_size
+        else:
+            self.end = self.longest + T
+            if len(self.lengths) == 1 and (T == 1 or self.longest == 0):
+                return positions, None
         cols = torch.arange(self.end, device=self.k.device)
         return positions, (cols <= positions[:, :, None])[:, None]  # (B, 1, T, end)
 

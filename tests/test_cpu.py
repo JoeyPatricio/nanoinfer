@@ -11,7 +11,7 @@ from transformers import PreTrainedTokenizerFast
 
 from nanoinfer import model
 from nanoinfer.engine import generate, generate_stream, pad_left, sample
-from nanoinfer.scheduler import Request, Scheduler
+from nanoinfer.scheduler import DecodeInputs, Request, Scheduler
 from nanoinfer.server import Server
 
 
@@ -364,6 +364,39 @@ def test_chunked_prefill_matches_full(tiny_model, monkeypatch):
         cache.select([pages], [start])
         logits = tiny_model.forward(ids[:, start:end], cache=cache)
         torch.testing.assert_close(logits, expected[:, start:end])
+
+
+def test_fixed_width_decode(tiny_model, monkeypatch):
+    monkeypatch.setattr(model, "PAGE_SIZE", 2)
+    ids = torch.tensor([[3, 1, 4, 1]])
+    expected = tiny_model.forward(ids)
+    cache = tiny_model.make_pages(1)
+    pages = cache.allocate(4)
+    cache.v.fill_(100.0)
+    cache.select([pages], [0])
+    tiny_model.forward(ids[:, :1], cache=cache)
+    for start in range(1, 4):
+        cache.select([pages], [start], fixed_width=True)
+        logits = tiny_model.forward(ids[:, start : start + 1], cache=cache)
+        assert cache.end == 4
+        torch.testing.assert_close(logits, expected[:, start : start + 1])
+
+
+def test_decode_inputs_keep_addresses(tiny_model):
+    cache = tiny_model.make_pages(2)
+    cache.select([[0], [1]], [1, 2], fixed_width=True)
+    ids = torch.tensor([[3], [4]])
+    inputs = DecodeInputs(ids, cache)
+    buffers = (inputs.ids, inputs.table, inputs.lengths)
+    addresses = [buf.data_ptr() for buf in buffers]
+    inputs.update(ids, cache)
+
+    cache.select([[1], [0]], [3, 2], fixed_width=True)
+    ids = torch.tensor([[5], [6]])
+    inputs.update(ids, cache)
+    current = (inputs.ids, inputs.table, inputs.lengths)
+    assert [buf.data_ptr() for buf in current] == addresses
+    torch.testing.assert_close(current, (ids, cache.table, cache.lengths))
 
 
 def test_decode_continues_during_prefill(tiny_model, monkeypatch):

@@ -111,6 +111,7 @@ def main():
     cache = scheduler.cache
     if any(cache.refs) or sorted(cache.free) != list(range(len(cache.refs))):
         raise RuntimeError("Finished requests still hold KV cache pages")
+    scheduler.graphs.clear()
     # The last page table and positions stay allocated between steps.
     growth = torch.cuda.memory_allocated() - idle
     if growth > 2**20:
