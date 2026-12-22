@@ -1,6 +1,5 @@
 ## Decode and kernel optimization
 
-- Triton kernel benchmarks and correctness tests
 - FlashAttention in Triton *
 - PagedAttention in Triton *
 - Fused RMSNorm in Triton *

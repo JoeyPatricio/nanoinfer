@@ -47,6 +47,27 @@ uv run python bench/soak.py
 GPUs without native BF16 default to FP16. Pass `--dtype` to choose a precision
 and compare results only at the same one.
 
+## Triton kernels
+
+Run these on a CUDA GPU with compute capability 8.0 or newer. Neither command
+loads a checkpoint.
+
+```sh
+uv run pytest -q bench/test_kernels.py
+uv run python bench/triton_kernels.py --dtype bf16
+```
+
+The first kernel adds the residual in a Qwen2.5-1.5B layer. It runs only in
+the benchmark. The inputs have 1,536 hidden units and cover single-token
+decode at batch sizes 1 and 8, a 256-token prefill chunk and a 2,048-token
+prompt. Pass `--dtype fp16` or `--dtype fp32` to change precision.
+
+`compare()` checks the kernel against PyTorch on the same inputs before
+timing either implementation. Residual addition must match exactly.
+The table reports median GPU time in microseconds from
+`triton.testing.do_bench` after warmup. Speedup is PyTorch time divided
+by Triton time. These timings exclude compilation and input generation.
+
 ## Pascal GPUs
 
 Current PyTorch builds for CUDA 13 leave out GTX 10-series GPUs, so nanoinfer falls
