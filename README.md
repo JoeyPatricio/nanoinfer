@@ -38,8 +38,14 @@ only the response text.
 | Model | Qwen2.5-1.5B-Instruct | `--model ~/models/qwen` |
 | Device | CUDA when available, otherwise CPU | `--device cpu` |
 | Precision | Native BF16 or FP16 on CUDA, FP32 on CPU | `--dtype fp16` |
+| Causal prefill | PyTorch SDPA | `--triton-prefill` |
 | Context | 4,096 positions | `--ctx-size 8192` |
 | Sampling | Greedy decoding | `--temperature 0.7 --top-k 40` |
+
+`--triton-prefill` enables Triton FlashAttention for unpadded prompts on
+Ampere or newer CUDA GPUs with FP16 or BF16 and a head dimension of 128.
+Decode and prefill with a cached prefix still use PyTorch. See the
+[kernel benchmarks](https://github.com/JoeyPatricio/nanoinfer/blob/main/docs/BENCHMARKS.md#triton-kernels) for timings.
 
 For offline use, point `--model` to a local Qwen2 directory containing
 `config.json`, `generation_config.json`, `model.safetensors`, and the tokenizer files.

@@ -44,6 +44,11 @@ def main() -> None:
     parser.add_argument("--top-k", type=int, default=0)
     parser.add_argument("--dtype", choices=DTYPES)
     parser.add_argument(
+        "--triton-prefill",
+        action="store_true",
+        help="Use Triton FlashAttention for unpadded causal prefill",
+    )
+    parser.add_argument(
         "--ctx-size",
         type=int,
         default=DEFAULT_CTX_SIZE,
@@ -75,6 +80,7 @@ def main() -> None:
             dtype=dtype,
             model_path=path,
             ctx_size=args.ctx_size,
+            triton_prefill=args.triton_prefill,
         )
     except ValueError as exc:
         parser.error(str(exc))

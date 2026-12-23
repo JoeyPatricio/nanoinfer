@@ -21,18 +21,26 @@ def test_residual_add(dtype, shape):
     torch.testing.assert_close(residual_add(x, residual), expected, rtol=0, atol=0)
 
 
-@pytest.mark.parametrize("tokens", [16, 17, 128, 512, 2048])
-def test_flash_attention_online_softmax(tokens):
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize(
+    "batch, heads, kv_heads, tokens",
+    [(1, 1, 1, 17), (2, 12, 2, 129), (1, 12, 2, 256), (1, 12, 2, 2048)],
+)
+def test_flash_attention(dtype, batch, heads, kv_heads, tokens):
     pytest.importorskip("triton")
     from nanoinfer.flash_attention import flash_attention
 
-    q = torch.randn(tokens, 128, device="cuda", dtype=torch.bfloat16)
-    k = torch.randn_like(q)
+    torch.manual_seed(0)
+    # Q and V come from transposed projections. K has extra cache capacity.
+    q = torch.randn(batch, tokens, heads + 1, 128, device="cuda", dtype=dtype)
+    q = q[:, :, :heads].transpose(1, 2)
+    k = torch.randn(batch, kv_heads, tokens + 16, 128, device="cuda", dtype=dtype)
+    k = k[:, :, :tokens]
+    v = torch.randn(batch, tokens, kv_heads, 128, device="cuda", dtype=dtype)
+    v = v.transpose(1, 2)
 
-    expected = (q.float() @ k.float().T) * (128**-0.5)
-    future = torch.ones(tokens, tokens, device="cuda", dtype=torch.bool).triu(1)
-    expected.masked_fill_(future, float("-inf"))
-    expected = torch.logsumexp(expected, dim=-1)
-
-    actual = flash_attention(q, k)
-    torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-5)
+    expected = torch.nn.functional.scaled_dot_product_attention(
+        q.float(), k.float(), v.float(), is_causal=True, enable_gqa=True
+    )
+    actual = flash_attention(q, k, v)
+    torch.testing.assert_close(actual.float(), expected, rtol=1e-2, atol=1e-2)

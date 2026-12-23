@@ -224,6 +224,7 @@ class Qwen2:
         device: str = "cuda",
         model_path: Path | None = None,
         ctx_size: int = DEFAULT_CTX_SIZE,
+        triton_prefill: bool = False,
     ) -> None:
         c = self.cfg = load_config(model_path)
         if not 1 <= ctx_size <= c["max_position_embeddings"]:
@@ -232,6 +233,19 @@ class Qwen2:
             )
         if dtype is None:
             dtype = resolve_dtype(device)
+        self.n_layers = c["num_hidden_layers"]
+        self.n_heads = c["num_attention_heads"]
+        self.n_kv = c["num_key_value_heads"]
+        self.head_dim = c["hidden_size"] // self.n_heads
+        self.triton_prefill = None
+        if triton_prefill:
+            if device == "cpu" or torch.cuda.get_device_capability() < (8, 0):
+                raise ValueError("Triton prefill requires an Ampere or newer CUDA GPU")
+            if dtype not in (torch.float16, torch.bfloat16) or self.head_dim != 128:
+                raise ValueError("Triton prefill requires 128-wide FP16 or BF16 heads")
+            from nanoinfer.flash_attention import flash_attention
+
+            self.triton_prefill = flash_attention
         # PyTorch's fused attention is about 20x slower in FP16 than FP32 on Pascal GPUs.
         self.fp32_attention = (
             device != "cpu"
@@ -243,10 +257,6 @@ class Qwen2:
             k: v.to(device=device, dtype=dtype)
             for k, v in load_weights("cpu", model_path).items()
         }
-        self.n_layers = c["num_hidden_layers"]
-        self.n_heads = c["num_attention_heads"]
-        self.n_kv = c["num_key_value_heads"]
-        self.head_dim = c["hidden_size"] // self.n_heads
         self.eps = c["rms_norm_eps"]
         self.cos, self.sin = rope_cache(self.head_dim, c["rope_theta"], ctx_size, device)
 
@@ -302,9 +312,13 @@ class Qwen2:
 
         if self.fp32_attention:
             q, k, v = q.float(), k.float(), v.float()
-        o = F.scaled_dot_product_attention(
-            q, k, v, attn_mask=mask, is_causal=mask is None and T > 1, enable_gqa=True
-        )
+        causal = mask is None and T > 1
+        if self.triton_prefill is not None and causal and k.shape[2] == T:
+            o = self.triton_prefill(q, k, v)
+        else:
+            o = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=mask, is_causal=causal, enable_gqa=True
+            )
         o = o.to(x.dtype).transpose(1, 2).reshape(B, T, self.n_heads * self.head_dim)
         return F.linear(o, self.p(i, "self_attn.o_proj.weight"))
 

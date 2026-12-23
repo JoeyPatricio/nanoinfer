@@ -60,13 +60,32 @@ uv run python bench/triton_kernels.py --dtype bf16
 The first kernel adds the residual in a Qwen2.5-1.5B layer. It runs only in
 the benchmark. The inputs have 1,536 hidden units and cover single-token
 decode at batch sizes 1 and 8, a 256-token prefill chunk and a 2,048-token
-prompt. Pass `--dtype fp16` or `--dtype fp32` to change precision.
+prompt. Pass `--dtype fp16` to time both kernels in FP16 or `--dtype fp32`
+to time only residual addition.
 
 `compare()` checks the kernel against PyTorch on the same inputs before
 timing either implementation. Residual addition must match exactly.
 The table reports median GPU time in microseconds from
 `triton.testing.do_bench` after warmup. Speedup is PyTorch time divided
 by Triton time. These timings exclude compilation and input generation.
+
+The second kernel computes causal prefill for one sequence with 12 query
+heads, two KV heads and 128 features per head. The reference is PyTorch
+scaled dot product attention (SDPA) with grouped-query attention enabled.
+These are BF16 medians on the RTX 3060 with Triton 3.9.0.
+
+| Tokens | SDPA (µs) | Triton (µs) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 32 | 8.19 | 7.17 | 1.14x |
+| 128 | 12.29 | 13.33 | 0.92x |
+| 256 | 27.52 | 29.57 | 0.93x |
+| 512 | 58.43 | 65.54 | 0.89x |
+| 1,024 | 174.98 | 196.61 | 0.89x |
+| 2,048 | 588.93 | 651.26 | 0.90x |
+| 4,096 | 2,144.26 | 2,384.90 | 0.90x |
+
+SDPA was faster at all measured lengths above 32 tokens, so it remains
+the default. Run `uv run nanoinfer --triton-prefill` to try the kernel.
 
 ## Pascal GPUs
 
