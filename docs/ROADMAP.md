@@ -1,18 +1,26 @@
-## Decode and kernel optimization
+## Highest priority
 
-- Fused RMSNorm in Triton *
-- Fused RoPE in Triton *
+- CUDA graph replay for CLI decode *
+- Repeated PagedAttention benchmarks across batch sizes and context lengths
+- Automatic PagedAttention selection where it beats SDPA *
+- Packed INT4 weights with perplexity and memory checks *
+- Fused INT4 dequantization and matrix multiplication in Triton *
+
+## Decode and prefill
+
+- Fused RoPE and KV cache writes in Triton *
+- Fused residual addition and RMSNorm in Triton *
+- CUDA graph reuse across page table widths *
+- Batched repetition penalty and greedy sampling *
+- Combined QKV and gate/up projections *
 - Fused SwiGLU in Triton *
+- Skip vocabulary projection for intermediate prefill chunks *
 
-## Quantization
+## Long contexts and advanced optimization
 
-- INT4 weight quantization *
-- Quantized matrix multiplication in Triton *
+- Parallel KV page reductions for long-context decode *
 - KV cache quantization *
-
-## Advanced optimization
-
+- Speculative decoding *
+- Specialized decode kernels for measured bottlenecks *
 - CUDA C++ extensions for measured Triton bottlenecks *
-- Specialized decode kernels *
 - GPU architecture-specific optimizations *
-- Speculative decoding (stretch goal) *

@@ -3,6 +3,9 @@ import triton
 import triton.language as tl
 
 
+# Keep this kernel opt-in (--triton-prefill) for benchmarking and tuning.
+# PyTorch SDPA was faster at every tested length above 32 tokens on the RTX 3060.
+# See docs/BENCHMARKS.md for the comparison.
 @triton.jit
 def _flash_attention(
     Q,
