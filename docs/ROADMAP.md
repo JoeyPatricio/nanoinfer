@@ -1,6 +1,9 @@
 ## Decode and kernel optimization
 
-- FlashAttention in Triton *
+- FlashAttention weighted value accumulation and normalization *
+- Batched grouped-query attention in FlashAttention *
+- FlashAttention integration for causal prefill *
+- FlashAttention benchmarks and tuning against PyTorch SDPA *
 - PagedAttention in Triton *
 - Fused RMSNorm in Triton *
 - Fused RoPE in Triton *
