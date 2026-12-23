@@ -75,6 +75,7 @@ def main():
     parser.add_argument(
         "--vram-gib", type=float, help="Emulate the memory limit of a smaller GPU"
     )
+    parser.add_argument("--triton-decode", action="store_true")
     args = parser.parse_args()
     if min(args.concurrency) < 1 or args.max_batch < 1 or args.requests < 2:
         parser.error("Use positive concurrency and batch sizes and at least 2 requests")
@@ -83,7 +84,8 @@ def main():
         if args.vram_gib is not None:
             cap_vram(args.vram_gib)
         # An unreachable EOS gives every run the same number of tokens.
-        scheduler = Scheduler(Qwen2(dtype=dtype), -1, args.max_batch, args.pages)
+        model = Qwen2(dtype=dtype, triton_decode=args.triton_decode)
+        scheduler = Scheduler(model, -1, args.max_batch, args.pages)
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -102,8 +104,9 @@ def main():
     ]
 
     cap = "" if args.vram_gib is None else f" | capped at {args.vram_gib:g} GiB"
+    decode = "Triton" if args.triton_decode else "SDPA"
     print(
-        f"{MODEL} | {torch.cuda.get_device_name()} | {dtype}"
+        f"{MODEL} | {torch.cuda.get_device_name()} | {dtype} | {decode} decode"
         f" | {args.max_batch} slots | {len(scheduler.cache.refs)} pages"
         f" | {args.requests} requests{cap}",
         flush=True,

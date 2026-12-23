@@ -1,6 +1,5 @@
 ## Decode and kernel optimization
 
-- PagedAttention in Triton *
 - Fused RMSNorm in Triton *
 - Fused RoPE in Triton *
 - Fused SwiGLU in Triton *

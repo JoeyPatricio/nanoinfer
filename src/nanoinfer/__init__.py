@@ -49,6 +49,11 @@ def main() -> None:
         help="Use Triton FlashAttention for unpadded causal prefill",
     )
     parser.add_argument(
+        "--triton-decode",
+        action="store_true",
+        help="Use Triton PagedAttention for server decode",
+    )
+    parser.add_argument(
         "--ctx-size",
         type=int,
         default=DEFAULT_CTX_SIZE,
@@ -61,6 +66,8 @@ def main() -> None:
         help="Default to CUDA when supported, otherwise CPU",
     )
     args = parser.parse_args()
+    if args.triton_decode and args.command != "serve":
+        parser.error("--triton-decode requires serve")
     device = args.device or default_device()
     try:
         validate_sampling(args.temperature, args.top_k)
@@ -81,6 +88,7 @@ def main() -> None:
             model_path=path,
             ctx_size=args.ctx_size,
             triton_prefill=args.triton_prefill,
+            triton_decode=args.triton_decode,
         )
     except ValueError as exc:
         parser.error(str(exc))

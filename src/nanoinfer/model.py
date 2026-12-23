@@ -127,7 +127,8 @@ class KVCache:
 class PagedCache:
     """A pool of fixed-size pages shared by all requests."""
 
-    def __init__(self, k: torch.Tensor, v: torch.Tensor) -> None:
+    def __init__(self, k: torch.Tensor, v: torch.Tensor, decode=None) -> None:
+        self.decode = decode
         self.k = k  # (layers, pages, n_kv, page_size, head_dim)
         self.v = v
         self.page_size = k.shape[3]
@@ -196,6 +197,8 @@ class PagedCache:
         positions = self.lengths[:, None] + torch.arange(T, device=self.k.device)
         self.page = self.table.gather(1, positions // self.page_size)  # (B, T)
         self.offset = positions % self.page_size
+        if T == 1 and self.decode is not None:
+            return positions, None
         if self.fixed_width:
             self.end = self.table.shape[1] * self.page_size
         else:
@@ -208,10 +211,14 @@ class PagedCache:
     def update(
         self, i: int, k: torch.Tensor, v: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        return self.store(self.k[i], k), self.store(self.v[i], v)
+        self.write(i, k, v)
+        return self.gather(self.k[i]), self.gather(self.v[i])
 
-    def store(self, pool: torch.Tensor, new: torch.Tensor) -> torch.Tensor:
-        pool[self.page, :, self.offset] = new.transpose(1, 2)
+    def write(self, i: int, k: torch.Tensor, v: torch.Tensor) -> None:
+        self.k[i, self.page, :, self.offset] = k.transpose(1, 2)
+        self.v[i, self.page, :, self.offset] = v.transpose(1, 2)
+
+    def gather(self, pool: torch.Tensor) -> torch.Tensor:
         used = self.table[:, : math.ceil(self.end / self.page_size)]
         pages = pool[used].transpose(1, 2)  # (B, n_kv, columns, page_size, head_dim)
         return pages.flatten(2, 3)[:, :, : self.end]
@@ -225,6 +232,7 @@ class Qwen2:
         model_path: Path | None = None,
         ctx_size: int = DEFAULT_CTX_SIZE,
         triton_prefill: bool = False,
+        triton_decode: bool = False,
     ) -> None:
         c = self.cfg = load_config(model_path)
         if not 1 <= ctx_size <= c["max_position_embeddings"]:
@@ -238,14 +246,20 @@ class Qwen2:
         self.n_kv = c["num_key_value_heads"]
         self.head_dim = c["hidden_size"] // self.n_heads
         self.triton_prefill = None
-        if triton_prefill:
+        self.triton_decode = None
+        if triton_prefill or triton_decode:
             if device == "cpu" or torch.cuda.get_device_capability() < (8, 0):
-                raise ValueError("Triton prefill requires an Ampere or newer CUDA GPU")
+                raise ValueError("Triton attention requires an Ampere or newer CUDA GPU")
             if dtype not in (torch.float16, torch.bfloat16) or self.head_dim != 128:
-                raise ValueError("Triton prefill requires 128-wide FP16 or BF16 heads")
+                raise ValueError("Triton attention requires 128-wide FP16 or BF16 heads")
+        if triton_prefill:
             from nanoinfer.flash_attention import flash_attention
 
             self.triton_prefill = flash_attention
+        if triton_decode:
+            from nanoinfer.paged_attention import paged_attention
+
+            self.triton_decode = paged_attention
         # PyTorch's fused attention is about 20x slower in FP16 than FP32 on Pascal GPUs.
         self.fp32_attention = (
             device != "cpu"
@@ -272,7 +286,7 @@ class Qwen2:
             pages = slots * full
         if pages < full:
             raise ValueError(f"The cache needs at least {full} pages")
-        return PagedCache(*self.allocate(pages, PAGE_SIZE))
+        return PagedCache(*self.allocate(pages, PAGE_SIZE), decode=self.triton_decode)
 
     def allocate(self, batch: int, length: int) -> tuple[torch.Tensor, torch.Tensor]:
         shape = (self.n_layers, batch, self.n_kv, length, self.head_dim)
@@ -307,18 +321,22 @@ class Qwen2:
         q = apply_rope(q, self.cos, self.sin, positions)
         k = apply_rope(k, self.cos, self.sin, positions)
 
-        if cache is not None:
-            k, v = cache.update(i, k, v)
-
-        if self.fp32_attention:
-            q, k, v = q.float(), k.float(), v.float()
-        causal = mask is None and T > 1
-        if self.triton_prefill is not None and causal and k.shape[2] == T:
-            o = self.triton_prefill(q, k, v)
+        if T == 1 and isinstance(cache, PagedCache) and cache.decode is not None:
+            cache.write(i, k, v)
+            o = cache.decode(q, cache.k[i], cache.v[i], cache.table, cache.lengths)
         else:
-            o = F.scaled_dot_product_attention(
-                q, k, v, attn_mask=mask, is_causal=causal, enable_gqa=True
-            )
+            if cache is not None:
+                k, v = cache.update(i, k, v)
+
+            if self.fp32_attention:
+                q, k, v = q.float(), k.float(), v.float()
+            causal = mask is None and T > 1
+            if self.triton_prefill is not None and causal and k.shape[2] == T:
+                o = self.triton_prefill(q, k, v)
+            else:
+                o = F.scaled_dot_product_attention(
+                    q, k, v, attn_mask=mask, is_causal=causal, enable_gqa=True
+                )
         o = o.to(x.dtype).transpose(1, 2).reshape(B, T, self.n_heads * self.head_dim)
         return F.linear(o, self.p(i, "self_attn.o_proj.weight"))
 

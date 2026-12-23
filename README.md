@@ -44,7 +44,7 @@ only the response text.
 
 `--triton-prefill` enables Triton FlashAttention for unpadded prompts on
 Ampere or newer CUDA GPUs with FP16 or BF16 and a head dimension of 128.
-Decode and prefill with a cached prefix still use PyTorch. See the
+The CLI still uses PyTorch for decode. See the
 [kernel benchmarks](https://github.com/JoeyPatricio/nanoinfer/blob/main/docs/BENCHMARKS.md#triton-kernels) for timings.
 
 For offline use, point `--model` to a local Qwen2 directory containing
@@ -91,6 +91,11 @@ A request without a token limit reserves the full context. By default, the cache
 a full context for every request in the batch. `--pages` sets its size, so
 `--max-batch 32 --pages 2048` runs up to 32 short requests in the memory that
 eight full contexts take.
+
+`nanoinfer serve --triton-decode` reads the KV pages directly with Triton
+PagedAttention during decode. The default gathers pages for PyTorch SDPA.
+This option has the same GPU and precision requirements as `--triton-prefill`.
+You can enable either option independently.
 
 Requests whose prompts start with the same tokens, such as a system prompt, share the
 pages for that part and skip its prefill. Finished prompts stay cached until their pages

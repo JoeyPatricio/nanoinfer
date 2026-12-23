@@ -60,17 +60,20 @@ def main():
         help="KV cache pages (default: %(default)s, too few to keep every slot busy)",
     )
     parser.add_argument("--dtype", choices=DTYPES)
+    parser.add_argument("--triton-decode", action="store_true")
     args = parser.parse_args()
     if min(args.minutes, args.interval, args.clients, args.max_batch) <= 0:
         parser.error("Use positive durations, clients and batch sizes")
     try:
-        model = Qwen2(dtype=resolve_dtype("cuda", args.dtype))
+        dtype = resolve_dtype("cuda", args.dtype)
+        model = Qwen2(dtype=dtype, triton_decode=args.triton_decode)
         scheduler = Scheduler(model, -1, args.max_batch, args.pages)
     except ValueError as exc:
         parser.error(str(exc))
 
+    decode = "Triton" if args.triton_decode else "SDPA"
     print(
-        f"{torch.cuda.get_device_name()} | {args.clients} clients"
+        f"{torch.cuda.get_device_name()} | {decode} decode | {args.clients} clients"
         f" | {args.max_batch} slots | {args.pages} pages"
     )
     print(

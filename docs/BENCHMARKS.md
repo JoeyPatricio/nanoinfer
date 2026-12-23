@@ -87,6 +87,25 @@ These are BF16 medians on the RTX 3060 with Triton 3.9.0.
 SDPA was faster at all measured lengths above 32 tokens, so it remains
 the default. Run `uv run nanoinfer --triton-prefill` to try the kernel.
 
+## Paged decode
+
+Compare the scheduler's default page gathering and SDPA with Triton reading
+the KV pages directly. Both runs use CUDA graphs and PyTorch prefill.
+
+```sh
+uv run python bench/concurrency.py --requests 12 --concurrency 1 8
+uv run python bench/concurrency.py --requests 12 --concurrency 1 8 --triton-decode
+uv run python bench/soak.py --triton-decode
+```
+
+One 12-request run per backend on the RTX 3060 with BF16 and eight slots
+gave the following rates, including prefill. Both peaked at 3,881.2 MiB.
+
+| Clients | Gather + SDPA (tok/s) | Triton (tok/s) |
+| ---: | ---: | ---: |
+| 1 | 68.0 | 71.8 |
+| 8 | 167.4 | 213.4 |
+
 ## Pascal GPUs
 
 Current PyTorch builds for CUDA 13 leave out GTX 10-series GPUs, so nanoinfer falls
